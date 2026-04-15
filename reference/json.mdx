@@ -1,0 +1,266 @@
+---
+title: "JSON type utilities reference"
+description: "Type-safe JSON primitives, serialization transforms, and structured clone utilities for representing and validating JSON-compatible data."
+---
+
+Working with JSON in TypeScript often exposes a gap between what the type system allows and what `JSON.stringify` and `JSON.parse` actually produce. type-fest closes that gap with a family of types that precisely describe JSON values, catch non-serialisable data at compile time, and model the transformation a value undergoes when serialised.
+
+## JsonPrimitive, JsonObject, JsonArray, JsonValue
+
+These four types form the core JSON type hierarchy and are the building blocks for all other JSON-related types.
+
+### Signatures
+
+```typescript
+import type {
+  JsonPrimitive,
+  JsonObject,
+  JsonArray,
+  JsonValue,
+} from 'type-fest';
+
+type JsonPrimitive = string | number | boolean | null;
+
+type JsonObject = { [Key in string]: JsonValue };
+
+type JsonArray = JsonValue[] | readonly JsonValue[];
+
+type JsonValue = JsonPrimitive | JsonObject | JsonArray;
+```
+
+### When to use each
+
+| Type | Use when… |
+|---|---|
+| `JsonPrimitive` | You only care about scalar JSON values (no nesting) |
+| `JsonObject` | You expect a plain object with string keys and JSON values |
+| `JsonArray` | You expect an array whose elements are all valid JSON |
+| `JsonValue` | You accept any valid JSON (the most general choice) |
+
+```typescript
+import type { JsonObject, JsonValue } from 'type-fest';
+
+// Parse the body of a JSON API response
+declare function parseResponse(raw: string): JsonValue;
+
+// Extend JsonObject to build a typed API shape
+interface ApiResponse extends JsonObject {
+  status: string;
+  code: number;
+}
+```
+
+<Warning>
+  Do not use `JsonObject` as a direct return type in public APIs. Because `JsonObject` is an interface-like alias, callers would need a double cast (`result as unknown as MyType`). Instead, extend `JsonObject` in your own interface: `interface MyResponse extends JsonObject { … }`.
+</Warning>
+
+---
+
+## Jsonifiable
+
+`Jsonifiable` matches any value that can be **losslessly passed to `JSON.stringify`**. Unlike `JsonValue`, it also accepts objects that implement `.toJSON()` (such as `Date`), because `JSON.stringify` will call `.toJSON()` before serialising them.
+
+```typescript
+import type { Jsonifiable } from 'type-fest';
+
+// Internal definition (simplified):
+type JsonifiableObject =
+  | { [Key in string]?: Jsonifiable }
+  | { toJSON: () => Jsonifiable };
+
+type JsonifiableArray = readonly Jsonifiable[];
+
+type Jsonifiable = JsonPrimitive | JsonifiableObject | JsonifiableArray;
+```
+
+### Example
+
+```typescript
+import type { Jsonifiable } from 'type-fest';
+
+// Date is Jsonifiable because it has `.toJSON()` that returns a string
+const payload: Jsonifiable = {
+  number: 3,
+  date: new Date('2025-12-25'),
+  missing: undefined, // allowed in object fields
+};
+
+console.log(JSON.stringify(payload));
+// {"number":3,"date":"2025-12-25T00:00:00.000Z"}
+
+// Map is NOT Jsonifiable — it has no .toJSON() and serialises to {}
+// @ts-expect-error
+const bad: Jsonifiable = {
+  map: new Map([['a', 1]]),
+};
+```
+
+### Custom class with toJSON()
+
+```typescript
+import type { Jsonifiable } from 'type-fest';
+
+class Money {
+  constructor(
+    private amount: number,
+    private currency: string,
+  ) {}
+
+  toJSON() {
+    return { amount: this.amount, currency: this.currency };
+  }
+}
+
+// Money implements .toJSON() → it is Jsonifiable
+const price: Jsonifiable = new Money(9_99, 'USD'); // OK
+```
+
+<Note>
+  `undefined` is permitted inside object fields (e.g. `{a?: number}`) even though `JSON.stringify` silently drops such keys. This is intentional — checking for undefined-but-present values is an anti-pattern when working with JSON serialisation.
+</Note>
+
+---
+
+## Jsonify\<T\>
+
+`Jsonify<T>` **transforms** a type to produce the TypeScript type you would get after calling `JSON.stringify(value)` and then `JSON.parse(result)`. It is the right tool when you need to describe the shape of a deserialised value rather than a value you are about to serialise.
+
+```typescript
+import type { Jsonify } from 'type-fest';
+
+export type Jsonify<T> = /* … recursive conditional … */;
+```
+
+### How the transformation works
+
+| Input type | Result of `Jsonify<…>` |
+|---|---|
+| `string`, `number`, `boolean`, `null` | Unchanged |
+| `Date` (has `.toJSON(): string`) | `string` |
+| `undefined` | `never` (stripped from unions / object values) |
+| `symbol` | `never` |
+| Function | `never` |
+| `Map<K, V>` / `Set<V>` | `{}` (empty object — mirrors `JSON.stringify` behaviour) |
+| `TypedArray` | `Record<string, number>` |
+| `Infinity` / `-Infinity` | `null` |
+| Object or interface | Recursively jsonified, non-jsonable keys removed |
+| Array / tuple | Recursively jsonified elements |
+
+### Example — interface vs Jsonify
+
+```typescript
+import type { Jsonify, JsonValue } from 'type-fest';
+
+interface Geometry {
+  type: 'Point' | 'Polygon';
+  coordinates: [number, number];
+}
+
+declare function problemFn(data: JsonValue): void;
+
+const point: Geometry = { type: 'Point', coordinates: [1, 1] };
+
+// @ts-expect-error — Geometry is an interface; it cannot be compared to JsonValue
+problemFn(point);
+
+declare function fixedFn<T>(data: Jsonify<T>): void;
+
+fixedFn(point); // OK — Jsonify<Geometry> produces a type assignable to JsonValue
+```
+
+### Example — Date fields become strings
+
+```typescript
+import type { Jsonify } from 'type-fest';
+
+const event = {
+  name: 'Launch',
+  date: new Date('2025-01-01'),
+};
+
+// Jsonify<typeof event> is equivalent to { name: string; date: string }
+const parsed = JSON.parse(JSON.stringify(event)) as Jsonify<typeof event>;
+parsed.date; //=> string
+```
+
+<Warning>
+  `Jsonify<Date>` is `never`, not `string`. `Date` does have `.toJSON()`, but `Jsonify` verifies that the return value of `.toJSON()` is itself assignable to `JsonValue`. Because `Date.prototype.toJSON` returns `string`, `Jsonify<{ date: Date }>` becomes `{ date: string }`. A standalone `Jsonify<Date>` is `never` because `Date` is not directly assignable to `JsonValue`.
+</Warning>
+
+---
+
+## StructuredCloneable
+
+`StructuredCloneable` matches any value that can be safely passed to `structuredClone()`. Unlike JSON serialisation, the structured clone algorithm supports a richer set of types: `Date`, `Map`, `Set`, `RegExp`, `TypedArray`, `ArrayBuffer`, and several browser-specific types.
+
+```typescript
+import type { StructuredCloneable } from 'type-fest';
+
+// Simplified view of the full type:
+type StructuredCloneablePrimitive =
+  | string | number | bigint | boolean | null | undefined
+  | Boolean | Number | String;
+
+type StructuredCloneableData =
+  | ArrayBuffer | DataView | Date | Error | RegExp | TypedArray
+  | Blob | File | CryptoKey | DOMException | ImageData | /* … */;
+
+type StructuredCloneableCollection =
+  | readonly StructuredCloneable[]
+  | { readonly [key: string]: StructuredCloneable }
+  | ReadonlyMap<StructuredCloneable, StructuredCloneable>
+  | ReadonlySet<StructuredCloneable>;
+
+type StructuredCloneable =
+  | StructuredCloneablePrimitive
+  | StructuredCloneableData
+  | StructuredCloneableCollection;
+```
+
+### What IS cloneable
+
+```typescript
+import type { StructuredCloneable } from 'type-fest';
+
+const good = {
+  number: 3,
+  date: new Date(),
+  map: new Map<string, number>([['a', 1]]),
+  buffer: new ArrayBuffer(8),
+} satisfies StructuredCloneable; // OK
+
+const cloned = structuredClone(good);
+//=> { number: number; date: Date; map: Map<string, number>; buffer: ArrayBuffer }
+```
+
+### What is NOT cloneable
+
+```typescript
+import type { StructuredCloneable } from 'type-fest';
+
+class CustomClass {
+  value = 42;
+}
+
+// @ts-expect-error — arbitrary class instances are not cloneable
+const bad = {
+  custom: new CustomClass(),
+} satisfies StructuredCloneable;
+```
+
+<Warning>
+  Custom class instances (other than the built-in types listed above) are **not** supported by the structured clone algorithm. Attempting to clone them throws a `DataCloneError` at runtime. Custom error sub-classes are cloned, but the result is cast to the base `Error` type — the subclass constructor is not preserved.
+</Warning>
+
+| Value | Cloneable? | Notes |
+|---|---|---|
+| Primitives, `bigint` | Yes | All primitive types |
+| `Date` | Yes | Preserved as a `Date`, not stringified |
+| `Map`, `Set` | Yes | Keys and values must also be cloneable |
+| `ArrayBuffer`, `TypedArray` | Yes | Binary data is deep-copied |
+| `RegExp` | Yes | Flags and pattern are preserved |
+| `Error` | Yes | Cloned as base `Error` (subclass lost) |
+| Functions | **No** | Throws `DataCloneError` |
+| Class instances | **No** | Unless they are one of the built-in types |
+| `Symbol` | **No** | Not cloneable |
+| `undefined` in object values | Yes | Preserved (unlike JSON) |

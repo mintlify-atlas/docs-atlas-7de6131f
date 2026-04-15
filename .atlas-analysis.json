@@ -1,0 +1,148 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "type-fest",
+  "projectDescription": "A comprehensive collection of essential TypeScript utility types covering objects, strings, arrays, numerics, JSON, and more.",
+  "theme": "luma",
+  "primaryColor": "#7c7c80",
+  "lightColor": "#040404",
+  "darkColor": "#d2d1d7",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "typescript-tips"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/object-manipulation",
+              "guides/string-manipulation",
+              "guides/type-guards",
+              "guides/advanced-patterns"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Type Reference",
+        "groups": [
+          {
+            "group": "Basic Types",
+            "pages": [
+              "reference/basic",
+              "reference/json",
+              "reference/async"
+            ]
+          },
+          {
+            "group": "Object Types",
+            "pages": [
+              "reference/object-utilities",
+              "reference/object-keys",
+              "reference/object-deep",
+              "reference/object-merging"
+            ]
+          },
+          {
+            "group": "String & Array Types",
+            "pages": [
+              "reference/string-types",
+              "reference/case-conversion",
+              "reference/array-types"
+            ]
+          },
+          {
+            "group": "Numeric & Logic Types",
+            "pages": [
+              "reference/numeric-types",
+              "reference/type-guards",
+              "reference/logic-types"
+            ]
+          },
+          {
+            "group": "Special Types",
+            "pages": [
+              "reference/tagged-types",
+              "reference/miscellaneous"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "200+ essential TypeScript utility types",
+    "Deep variants for recursive type transformations",
+    "String case conversion types (camelCase, kebab-case, PascalCase, etc.)",
+    "JSON-safe type utilities (Jsonify, JsonValue, Jsonifiable)",
+    "Tagged/branded type system for nominal typing",
+    "Numeric type arithmetic and range types",
+    "Type guards for any, never, unknown, null, undefined, unions, and tuples",
+    "Object manipulation utilities (Merge, Except, Simplify, PickDeep, OmitDeep)",
+    "Array and tuple type utilities",
+    "Structured clone and async type utilities"
+  ],
+  "publicApiSurface": [
+    "Primitive",
+    "Except",
+    "Merge",
+    "MergeDeep",
+    "PartialDeep",
+    "ReadonlyDeep",
+    "WritableDeep",
+    "RequiredDeep",
+    "Simplify",
+    "SimplifyDeep",
+    "LiteralUnion",
+    "Tagged",
+    "UnwrapTagged",
+    "SetOptional",
+    "SetRequired",
+    "SetReadonly",
+    "SetNonNullable",
+    "Jsonify",
+    "JsonValue",
+    "Jsonifiable",
+    "StructuredCloneable",
+    "CamelCase",
+    "KebabCase",
+    "PascalCase",
+    "SnakeCase",
+    "CamelCasedProperties",
+    "CamelCasedPropertiesDeep",
+    "FixedLengthArray",
+    "TupleOf",
+    "IntRange",
+    "Get",
+    "Paths",
+    "IsAny",
+    "IsNever",
+    "IsUnknown",
+    "IsLiteral",
+    "IsEqual",
+    "If",
+    "PackageJson",
+    "TsConfigJson",
+    "Promisable",
+    "AsyncReturnType",
+    "Asyncify",
+    "IterableElement",
+    "ConditionalPick",
+    "ConditionalKeys",
+    "UnionToIntersection",
+    "PickDeep",
+    "OmitDeep",
+    "ValueOf",
+    "RequireAtLeastOne",
+    "RequireExactlyOne",
+    "TaggedUnion",
+    "Spread"
+  ]
+}

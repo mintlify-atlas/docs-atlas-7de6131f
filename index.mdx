@@ -1,97 +1,85 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "type-fest: Essential TypeScript utility types"
+description: "type-fest provides 200+ essential TypeScript utility types for objects, strings, arrays, and numerics — filling gaps in TypeScript's built-in utilities."
 ---
 
-## Setting up
+type-fest is a curated library of over 200 essential TypeScript utility types that fill the gaps left by TypeScript's built-in utilities. Whether you need deep variants of `Partial`, nominal typing via tagged types, string case conversion at the type level, or JSON-safe type utilities, type-fest has you covered.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install type-fest and start using utility types in your TypeScript project in minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Type Reference" icon="book" href="/reference/basic">
+    Browse all 200+ types organized by category: objects, strings, arrays, numerics, and more.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Object Manipulation" icon="layer-group" href="/guides/object-manipulation">
+    Learn how to merge, pick, omit, and deeply transform object types.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Advanced Patterns" icon="wand-magic-sparkles" href="/guides/advanced-patterns">
+    Explore tagged types, conditional types, and other advanced TypeScript patterns.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why type-fest?
 
-Everything you need to create world-class documentation.
+TypeScript ships with useful utility types like `Partial`, `Required`, `Pick`, and `Omit` — but they only operate at a single level. Real-world codebases need deep variants, nominal typing, string case conversion at the type level, and much more.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+type-fest provides exactly what's missing: a well-tested, well-documented collection of utility types used by millions of TypeScript developers.
 
-## Need inspiration?
+<Steps>
+  <Step title="Install the package">
+    Add type-fest to your project with your preferred package manager.
+    ```bash
+    npm install type-fest
+    ```
+  </Step>
+  <Step title="Import the types you need">
+    Import individual types directly — tree-shaking ensures only what you use is included.
+    ```typescript
+    import type { Except, Merge, PartialDeep } from 'type-fest';
+    ```
+  </Step>
+  <Step title="Use types in your code">
+    Apply types to solve real problems in your TypeScript codebase.
+    ```typescript
+    import type { Except, PartialDeep } from 'type-fest';
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+    type Config = { host: string; port: number; debug: boolean };
+
+    // Remove a key from a type
+    type PublicConfig = Except<Config, 'debug'>;
+    //=> { host: string; port: number }
+
+    // Deeply make all properties optional
+    type DeepConfig = PartialDeep<Config>;
+    //=> { host?: string; port?: number; debug?: boolean }
+    ```
+  </Step>
+</Steps>
+
+## What's included
+
+<CardGroup cols={3}>
+  <Card title="Object Types" icon="cube" href="/reference/object-utilities">
+    Merge, except, simplify, set optional/required/readonly keys, and more.
+  </Card>
+  <Card title="String Types" icon="font" href="/reference/string-types">
+    Trim, split, replace, and convert string literals at the type level.
+  </Card>
+  <Card title="Array Types" icon="list" href="/reference/array-types">
+    Fixed-length arrays, tuple utilities, array slicing, and more.
+  </Card>
+  <Card title="Numeric Types" icon="hashtag" href="/reference/numeric-types">
+    Integer ranges, arithmetic, and numeric constraints.
+  </Card>
+  <Card title="Type Guards" icon="shield-check" href="/reference/type-guards">
+    Check for `any`, `never`, `unknown`, unions, literals, and more.
+  </Card>
+  <Card title="JSON Types" icon="brackets-curly" href="/reference/json">
+    JSON-safe type utilities: `JsonValue`, `Jsonify`, `Jsonifiable`.
+  </Card>
+</CardGroup>
+
+<Note>
+  type-fest requires TypeScript ≥ 5.9 with `"strict": true` in your `tsconfig.json`, and uses ESM. See the [quickstart](/quickstart) for full setup instructions.
+</Note>

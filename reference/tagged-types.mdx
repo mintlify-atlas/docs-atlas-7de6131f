@@ -1,0 +1,337 @@
+---
+title: "Tagged and nominal typing: brands, tags, and unions"
+description: "Brand primitive types to prevent accidental substitution, enforce nominal identity, and model invariance, unions, and optional values in TypeScript."
+---
+
+TypeScript uses structural typing: if two types have the same shape, they are interchangeable. Tagged and nominal typing patterns let you attach an invisible label to a type so the compiler treats otherwise-identical shapes as distinct. type-fest provides a complete toolkit for this — from the foundational `Tagged` type through discriminated unions, exclusive unions, and helpers for handling absence.
+
+## The problem with structural typing
+
+Consider two type aliases for string identifiers:
+
+```typescript
+type UserId = string;
+type PostId = string;
+
+function getPost(id: PostId): Post { /* ... */ }
+
+const userId: UserId = 'user_123';
+getPost(userId); // No error — but this is a bug
+```
+
+Because both are just `string` underneath, TypeScript sees no difference. Passing a `UserId` where a `PostId` is expected silently compiles. Nominal typing solves this by attaching a tag that makes the two types structurally distinct even though they share the same underlying primitive.
+
+## `Tagged<Type, TagName, TagMetadata>`
+
+```typescript
+export type Tagged<Type, TagName extends PropertyKey, TagMetadata = never> =
+  Type & Tag<TagName, TagMetadata>;
+```
+
+`Tagged` wraps `Type` with a phantom property keyed by `TagName`. The result behaves like `Type` in almost every way — you can use it anywhere the base type is accepted — but it cannot be substituted for a differently-tagged version of the same base type.
+
+**Basic usage**
+
+```typescript
+import type {Tagged} from 'type-fest';
+
+type UserId = Tagged<string, 'UserId'>;
+type PostId = Tagged<string, 'PostId'>;
+
+function getPost(id: PostId): void { /* ... */ }
+
+const userId = 'user_abc' as UserId;
+
+// @ts-expect-error — UserId is not assignable to PostId
+getPost(userId);
+
+// Widening to the base type is allowed
+const raw: string = userId;
+```
+
+Tagged values are still assignable to their base type, so they compose naturally with code that doesn't know about tags.
+
+**Multiple tags**
+
+Applying `Tagged` a second time (or passing a union of tag names) stacks both tags on the type:
+
+```typescript
+import type {Tagged} from 'type-fest';
+
+type Url = Tagged<string, 'Url'>;
+type SpecialCacheKey = Tagged<Url, 'SpecialCacheKey'>;
+
+// Equivalent shorthand using a union of tag names:
+type SpecialCacheKey2 = Tagged<string, 'Url' | 'SpecialCacheKey'>;
+```
+
+A type with multiple tags is assignable to a type that requires a subset of those tags, but not the other way round.
+
+**Tag metadata**
+
+The optional third parameter attaches a type-level value to the tag. This is useful when a tag carries additional information — for example, recording what type a JSON string will parse into:
+
+```typescript
+import type {Tagged, GetTagMetadata} from 'type-fest';
+
+type JsonOf<T> = Tagged<string, 'JSON', T>;
+
+function stringify<T>(value: T): JsonOf<T> {
+  return JSON.stringify(value) as JsonOf<T>;
+}
+
+function parse<T extends JsonOf<unknown>>(value: T): GetTagMetadata<T, 'JSON'> {
+  return JSON.parse(value) as GetTagMetadata<T, 'JSON'>;
+}
+
+const encoded = stringify({count: 42});
+const decoded = parse(encoded);
+// typeof decoded => { count: number }
+```
+
+## `UnwrapTagged<T>`
+
+```typescript
+export type UnwrapTagged<TaggedType extends Tag<PropertyKey, any>> =
+  RemoveAllTags<TaggedType>;
+```
+
+Strips all tags and returns the bare base type. Necessary in two situations:
+
+1. Using a tagged type as an object key (`Record<K, V>` requires `string | number | symbol`).
+2. Avoiding TS4058 — "Return type of exported function has or is using name from external module".
+
+```typescript
+import type {Tagged, UnwrapTagged} from 'type-fest';
+
+type AccountType = Tagged<'SAVINGS' | 'CHECKING', 'AccountType'>;
+
+const balances: Record<UnwrapTagged<AccountType>, number> = {
+  SAVINGS: 100,
+  CHECKING: 0,
+};
+```
+
+## `GetTagMetadata<T, Tag>`
+
+```typescript
+export type GetTagMetadata<
+  Type extends Tag<TagName, unknown>,
+  TagName extends PropertyKey
+> = Type[typeof tag][TagName];
+```
+
+Retrieves the metadata type associated with a specific tag on a tagged type. Used together with `Tagged<Type, TagName, Metadata>` to carry type-level information through a pipeline without losing it.
+
+```typescript
+import type {Tagged, GetTagMetadata} from 'type-fest';
+
+type ValidEmail = Tagged<string, 'Email', {validated: true}>;
+
+type EmailMeta = GetTagMetadata<ValidEmail, 'Email'>;
+//=> { validated: true }
+```
+
+## `Opaque` (legacy alias)
+
+```typescript
+export type Opaque<Type, Token = unknown> = Type & TagContainer<Token>;
+```
+
+`Opaque` is the original, single-tag predecessor to `Tagged`. It accepts only one token (not a union), and it does not support tag metadata.
+
+<Warning>
+  `Opaque` is deprecated. Use `Tagged` for all new code. `Opaque` remains available for backwards compatibility with codebases that adopted it before `Tagged` was introduced.
+</Warning>
+
+```typescript
+import type {Opaque} from 'type-fest';
+
+type AccountNumber = Opaque<number, 'AccountNumber'>;
+type AccountBalance = Opaque<number, 'AccountBalance'>;
+
+function credit(account: AccountNumber): AccountBalance {
+  return 0 as AccountBalance;
+}
+```
+
+## `InvariantOf<T>`
+
+```typescript
+export type InvariantOf<Type> = Type & {[invariantBrand]: (_: Type) => Type};
+```
+
+TypeScript arrays and object types are covariant by default: a `Cat[]` is assignable to `Animal[]` when `Cat extends Animal`. This is usually convenient but can cause runtime errors when a more general array is mutated via the narrower-typed reference.
+
+`InvariantOf` makes a type invariant — it no longer accepts supertypes or subtypes, only exactly the same type:
+
+```typescript
+import type {InvariantOf} from 'type-fest';
+
+class Animal {
+  constructor(public name: string) {}
+}
+
+class Cat extends Animal {
+  meow() {}
+}
+
+let animals: Array<InvariantOf<Animal>>;
+const cats: Array<InvariantOf<Cat>> = [new Cat('tom')] as Array<InvariantOf<Cat>>;
+
+// @ts-expect-error — InvariantOf<Cat>[] is not assignable to InvariantOf<Animal>[]
+animals = cats;
+```
+
+<Tip>
+  `InvariantOf` is especially useful for tightening the type signature of `Object.keys()` and `Object.entries()`, where covariance can cause the inferred key union to be narrower than the actual runtime keys.
+</Tip>
+
+## `Optional<T>`
+
+```typescript
+export type Optional<Value> = Exclude<Value, null> | undefined;
+```
+
+Produces `Value | undefined`, but strips `null` from `Value` first. This is useful when you want to enforce `undefined` as the canonical "no value" marker and convert APIs that return `null` (DOM methods, `JSON.parse`, legacy libraries) to the same convention.
+
+```typescript
+import type {Optional} from 'type-fest';
+
+type MaybeNumber = Optional<number>;
+//=> number | undefined
+
+// null is stripped, undefined is added
+type MaybeString = Optional<string | null>;
+//=> string | undefined
+
+type Config = {
+  host: string;
+  timeout: Optional<number>;
+  //=> number | undefined
+};
+```
+
+<Note>
+  `Optional<T>` is different from `T | undefined | null`. It actively removes `null`, enforcing a single convention for absent values.
+</Note>
+
+## `UnionMember<T>`
+
+```typescript
+export type UnionMember<T> =
+  IsNever<T> extends true
+    ? never
+    : UnionToIntersection<T extends any ? () => T : never> extends () => (infer R)
+      ? R
+      : never;
+```
+
+Extracts an arbitrary (deterministic but unspecified) single member from a union. The primary use case is building recursive type utilities that need to process a union one member at a time:
+
+```typescript
+import type {UnionMember, IsNever} from 'type-fest';
+
+type UnionLength<T, Acc extends unknown[] = []> =
+  UnionMember<T> extends infer Member
+    ? IsNever<Member> extends false
+      ? UnionLength<Exclude<T, Member>, [...Acc, Member]>
+      : Acc['length']
+    : never;
+
+type T1 = UnionLength<'a' | 'b' | 'c'>;
+//=> 3
+```
+
+<Note>
+  Do not rely on which member is picked. The type is intentionally underspecified to keep recursive algorithms correct regardless of distribution order.
+</Note>
+
+## `ExclusifyUnion<T>`
+
+```typescript
+export type ExclusifyUnion<Union> = /* ... */;
+```
+
+Transforms a union of object types so that every member explicitly forbids the keys belonging to the other members via `?: never`. This prevents callers from accidentally supplying a mix of properties from multiple union branches:
+
+```typescript
+import type {ExclusifyUnion} from 'type-fest';
+
+type FileConfig   = { filePath: string };
+type InlineConfig = { content: string };
+
+// Without ExclusifyUnion, both keys can be provided simultaneously
+declare function loadConfig1(opts: FileConfig | InlineConfig): void;
+loadConfig1({ filePath: './a.json', content: '{}' }); // No error — bug
+
+// With ExclusifyUnion, mixing keys is a compile error
+type Config = ExclusifyUnion<FileConfig | InlineConfig>;
+// Resolves to:
+// | { filePath: string; content?: never }
+// | { content: string; filePath?: never }
+
+declare function loadConfig2(opts: Config): void;
+// @ts-expect-error
+loadConfig2({ filePath: './a.json', content: '{}' });
+loadConfig2({ filePath: './a.json' }); // Ok
+```
+
+A second benefit is that you can access any key from the union without a type guard, because every member now acknowledges the key (as `never`):
+
+```typescript
+import type {ExclusifyUnion} from 'type-fest';
+
+type Payment = ExclusifyUnion<
+  { amount: number; cardNumber: string } |
+  { amount: number; paypalId: string }
+>;
+
+function describe(p: Payment) {
+  const detail = p.cardNumber ?? p.paypalId;
+  //=> string
+}
+```
+
+## `TaggedUnion<TagKey, UnionMembers>`
+
+```typescript
+export type TaggedUnion<
+  TagKey extends string,
+  UnionMembers extends Record<string, Record<string, unknown>>,
+> = {
+  [Name in keyof UnionMembers]: {[Key in TagKey]: Name} & UnionMembers[Name];
+}[keyof UnionMembers];
+```
+
+Generates a discriminated union from a plain object that maps variant names to their payloads. This removes the repetition of writing the discriminant property on every branch by hand:
+
+```typescript
+import type {TaggedUnion} from 'type-fest';
+
+type Event = TaggedUnion<'type', {
+  OpenUrl:   { url: string; newTab: boolean };
+  ShowAlert: { message: string; level: 'info' | 'warn' | 'error' };
+  Navigate:  { path: string };
+}>;
+
+// Equivalent to writing manually:
+// | { type: 'OpenUrl';   url: string; newTab: boolean }
+// | { type: 'ShowAlert'; message: string; level: 'info' | 'warn' | 'error' }
+// | { type: 'Navigate';  path: string }
+
+function handle(event: Event) {
+  switch (event.type) {
+    case 'OpenUrl':
+      window.open(event.url);
+      break;
+    case 'ShowAlert':
+      console[event.level](event.message);
+      break;
+  }
+}
+```
+
+<Tip>
+  `TaggedUnion` works well when you have many variants. For two or three variants the manual form is often clearer.
+</Tip>

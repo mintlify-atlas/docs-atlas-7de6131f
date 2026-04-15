@@ -1,0 +1,379 @@
+---
+title: "Logic and boolean types reference"
+description: "Reference for type-fest's boolean logic, array element predicates, and stricter alternatives to TypeScript's built-in Extract, Exclude, and extends."
+---
+
+TypeScript conditional types are powerful but composing multiple conditions can quickly turn into deeply nested ternary chains that are hard to read and reason about. type-fest provides a suite of boolean-logic types — `And`, `Or`, `Xor`, `AndAll`, `OrAll` — that mirror the familiar logical operators at the type level, as well as array-element predicates (`AllExtend`, `SomeExtend`) and stricter alternatives to the built-in `Extract`, `Exclude`, and `extends` keyword (`ExtendsStrict`, `ExtractStrict`, `ExcludeStrict`, `ExcludeExactly`).
+
+## Boolean logic
+
+These types operate on `boolean` type literals (`true`, `false`) and are the building blocks for composing multi-condition checks.
+
+<Note>
+When `boolean` (the wide type) is passed to any of these types, it distributes into `true | false`, which can produce `boolean` as the result. When `never` is passed, it is generally treated as `false` — but behavior varies per type; see individual notes below.
+</Note>
+
+### `And<A, B>`
+
+```typescript
+export type And<A extends boolean, B extends boolean> = AndAll<[A, B]>;
+```
+
+Returns `true` when both `A` and `B` are `true`. If either is `false` or `never`, returns `false`.
+
+```typescript
+import type { And } from 'type-fest';
+
+type TT = And<true, true>;   //=> true
+type TF = And<true, false>;  //=> false
+type FT = And<false, true>;  //=> false
+type FF = And<false, false>; //=> false
+
+// `never` is treated as `false`
+type A = And<true, never>;   //=> false
+type B = And<never, never>;  //=> false
+
+// `boolean` distributes
+type C = And<true, boolean>;  //=> boolean
+type D = And<false, boolean>; //=> false
+```
+
+### `Or<A, B>`
+
+```typescript
+export type Or<A extends boolean, B extends boolean> = OrAll<[A, B]>;
+```
+
+Returns `true` when at least one of `A` or `B` is `true`. `never` is treated as `false`.
+
+```typescript
+import type { Or } from 'type-fest';
+
+type TT = Or<true, true>;   //=> true
+type TF = Or<true, false>;  //=> true
+type FT = Or<false, true>;  //=> true
+type FF = Or<false, false>;  //=> false
+
+// `never` is treated as `false`
+type A = Or<true, never>;   //=> true
+type B = Or<false, never>;  //=> false
+type C = Or<never, never>;  //=> false
+
+// `boolean` distributes
+type D = Or<true, boolean>;  //=> true
+type E = Or<false, boolean>; //=> boolean
+```
+
+### `Xor<A, B>`
+
+```typescript
+export type Xor<A extends boolean, B extends boolean> = And<Or<A, B>, Not<And<A, B>>>;
+```
+
+Returns `true` when exactly one of `A` or `B` is `true` (exclusive or). `never` is treated as `false`.
+
+```typescript
+import type { Xor } from 'type-fest';
+
+type TT = Xor<true, true>;   //=> false
+type TF = Xor<true, false>;  //=> true
+type FT = Xor<false, true>;  //=> true
+type FF = Xor<false, false>;  //=> false
+
+// `never` is treated as `false`
+type A = Xor<true, never>;  //=> true
+type B = Xor<false, never>; //=> false
+type C = Xor<never, never>; //=> false
+```
+
+### `AndAll<T>`
+
+```typescript
+export type AndAll<T extends readonly boolean[]> = AllExtend<T, true>;
+```
+
+Returns `true` when every element in the boolean tuple `T` is `true`. Equivalent to chaining `And` across all elements. `AndAll<[]>` evaluates to `true` (vacuous truth — an empty conjunction has no false elements).
+
+```typescript
+import type { AndAll } from 'type-fest';
+
+type TTT = AndAll<[true, true, true]>;   //=> true
+type TTF = AndAll<[true, true, false]>;  //=> false
+type TFT = AndAll<[true, false, true]>;  //=> false
+
+// `never` in any position returns `false`
+type A = AndAll<[true, true, never]>;  //=> false
+
+// Empty tuple
+type B = AndAll<[]>; //=> true
+```
+
+### `OrAll<T>`
+
+```typescript
+export type OrAll<T extends readonly boolean[]> = SomeExtend<T, true>;
+```
+
+Returns `true` when at least one element in boolean tuple `T` is `true`. `OrAll<[]>` evaluates to `false` (empty disjunction has no true elements).
+
+```typescript
+import type { OrAll } from 'type-fest';
+
+type FFT = OrAll<[false, false, true]>;  //=> true
+type FFF = OrAll<[false, false, false]>; //=> false
+
+// `never` is treated as `false`
+type A = OrAll<[never, never, true]>;  //=> true
+type B = OrAll<[never, never, false]>; //=> false
+type C = OrAll<[]>;                    //=> false
+```
+
+---
+
+## Array element checks
+
+These types examine whether array or tuple elements extend a given type. They underpin `AndAll` and `OrAll`.
+
+### `AllExtend<T, BaseType>`
+
+```typescript
+export type AllExtend<TArray extends UnknownArray, Type, Options extends AllExtendOptions = {}> =
+  _AllExtend<CollapseRestElement<TArray>, Type, ApplyDefaultOptions<AllExtendOptions, DefaultAllExtendOptions, Options>>;
+```
+
+Returns `true` when every element in `TArray` extends `Type`. By default (`strictNever: true`), `never` elements are treated as non-matching unless `Type` is also `never` or `any`.
+
+```typescript
+import type { AllExtend } from 'type-fest';
+
+type A = AllExtend<[1, 2, 3], number>;           //=> true
+type B = AllExtend<[1, 2, '3'], number>;         //=> false
+type C = AllExtend<[number, number | string], number>; //=> boolean
+
+// `never` element does not match `number` by default
+type D = AllExtend<[1, 2, never], number>;                        //=> false
+type E = AllExtend<[1, 2, never], number, { strictNever: false }>; //=> true
+```
+
+### `SomeExtend<T, BaseType>`
+
+```typescript
+export type SomeExtend<TArray extends UnknownArray, Type, Options extends SomeExtendOptions = {}> =
+  _SomeExtend<CollapseRestElement<TArray>, Type, ApplyDefaultOptions<SomeExtendOptions, DefaultSomeExtendOptions, Options>>;
+```
+
+Returns `true` when at least one element in `TArray` extends `Type`. By default, `never` elements are treated as non-matching.
+
+```typescript
+import type { SomeExtend } from 'type-fest';
+
+type A = SomeExtend<['1', '2', 3], number>;     //=> true
+type B = SomeExtend<[1, 2, 3], string>;         //=> false
+
+// `never` element does not match by default
+type C = SomeExtend<[1, 2, never], string>;                        //=> false
+type D = SomeExtend<[1, 2, never], string, { strictNever: false }>; //=> true
+```
+
+---
+
+## Stricter built-in alternatives
+
+TypeScript's `extends` keyword, `Extract`, and `Exclude` all have edge cases around union distribution and special types. These types provide safer alternatives.
+
+### `ExtendsStrict<A, B>`
+
+```typescript
+export type ExtendsStrict<Left, Right> =
+  IsAny<Left | Right> extends true
+    ? true
+    : IsNever<Left> extends true
+      ? IsNever<Right>
+      : [Left] extends [Right] ? true : false;
+```
+
+A non-distributive `extends` check. Unlike `Left extends Right`, `ExtendsStrict`:
+
+1. **Does not distribute** over unions — `ExtendsStrict<string | number, number>` returns `false`, not `boolean`.
+2. **Treats `never` strictly** — `never` only extends itself (or `any`), not every other type.
+
+```typescript
+import type { ExtendsStrict } from 'type-fest';
+
+// Distribution is prevented
+type T1 = ExtendsStrict<number | string, string>; //=> false
+// Compare: (number | string) extends string => boolean
+
+// `never` only extends `never` or `any`
+type T2 = ExtendsStrict<never, number>; //=> false
+// Compare: never extends number => true
+
+type T3 = ExtendsStrict<never, never>;        //=> true
+type T4 = ExtendsStrict<string, number | string>; //=> true
+type T5 = ExtendsStrict<string, string>;      //=> true
+```
+
+### `ExtractStrict<T, U>`
+
+```typescript
+export type ExtractStrict<
+  T,
+  U extends [U] extends [
+    U extends unknown ? (Extract<T, U> extends never ? never : U) : never,
+  ]
+    ? unknown
+    : never,
+> = Extract<T, U>;
+```
+
+A stricter version of `Extract<T, U>` that raises a compile-time error when any member of `U` cannot extract anything from `T`. This catches extraction mismatches at definition time rather than silently producing `never`.
+
+```typescript
+import type { ExtractStrict } from 'type-fest';
+
+// Valid — every member of the second argument extracts something
+type A = ExtractStrict<'xs' | 's' | 'm' | 'l' | 'xl', 'xs' | 's'>;
+//=> 'xs' | 's'
+
+type B = ExtractStrict<
+  { status: 'success'; data: string[] } | { status: 'error'; error: string },
+  { status: 'success' }
+>;
+//=> { status: 'success'; data: string[] }
+
+// Invalid — `'xxl'` cannot extract anything from the first argument
+// @ts-expect-error
+type C = ExtractStrict<'xs' | 's' | 'm' | 'l' | 'xl', 'xl' | 'xxl'>;
+```
+
+### `ExcludeStrict<T, U>`
+
+```typescript
+export type ExcludeStrict<
+  T,
+  U extends [U] extends [
+    U extends unknown ? ([T] extends [Exclude<T, U>] ? never : U) : never,
+  ]
+    ? unknown
+    : never,
+> = Exclude<T, U>;
+```
+
+A stricter version of `Exclude<T, U>` that errors when any member of `U` would not actually exclude anything from `T`.
+
+```typescript
+import type { ExcludeStrict } from 'type-fest';
+
+// Valid
+type A = ExcludeStrict<'xs' | 's' | 'm' | 'l' | 'xl', 'xs' | 's'>;
+//=> 'm' | 'l' | 'xl'
+
+// Invalid — `'xxl'` cannot exclude anything from the first argument
+// @ts-expect-error
+type B = ExcludeStrict<'xs' | 's' | 'm' | 'l' | 'xl', 'xl' | 'xxl'>;
+```
+
+### `ExcludeExactly<T, U>`
+
+```typescript
+export type ExcludeExactly<Union, Delete> =
+  IfNotAnyOrNever<
+    Union,
+    _ExcludeExactly<Union, Delete>,
+    If<IsAny<Delete>, never, Union>,
+    If<IsNever<Delete>, never, Union>
+  >;
+```
+
+Removes members of `Union` only when they are **exactly identical** to a member of `Delete`. The built-in `Exclude` removes any member of `Union` that *extends* `Delete`, which removes string literals when `Delete` is the wide `string` type. `ExcludeExactly` does not.
+
+```typescript
+import type { ExcludeExactly } from 'type-fest';
+
+// Built-in Exclude removes string literals that extend `string`
+type A = Exclude<'a' | 'b' | 'c' | 1 | 2 | 3, string>;
+//=> 1 | 2 | 3
+
+// ExcludeExactly only removes exact matches
+type B = ExcludeExactly<'a' | 'b' | 'c' | 1 | 2 | 3, string>;
+//=> 'a' | 'b' | 'c' | 1 | 2 | 3
+
+// Exact match — removes only the identical member
+type C = ExcludeExactly<{ a: string } | { a: string; b: string }, { a: string }>;
+//=> { a: string; b: string }
+
+// `any` as Delete — returns Union unchanged (ExcludeExactly never removes for wide Delete)
+type D = ExcludeExactly<'a' | 'b' | 'c' | 1 | 2 | 3, any>;
+//=> 'a' | 'b' | 'c' | 1 | 2 | 3
+```
+
+---
+
+## Composing conditions with And, Or, and If
+
+The real power of these types emerges when combining them with `Is*` predicates and the `If` type from the [Type Guard reference](/reference/type-guards).
+
+**Requiring multiple conditions simultaneously:**
+
+```typescript
+import type { And, IsInteger, IsNegative, If } from 'type-fest';
+
+// Accept only negative integers
+type IsNegativeInteger<T extends number> = And<IsInteger<T>, IsNegative<T>>;
+
+type A = IsNegativeInteger<-5>;  //=> true
+type B = IsNegativeInteger<5>;   //=> false
+type C = IsNegativeInteger<-1.5>; //=> false
+
+declare function debit<T extends number>(
+  amount: If<IsNegativeInteger<T>, T, never>
+): void;
+```
+
+**Accepting one of several alternatives:**
+
+```typescript
+import type { Or, IsNull, IsUndefined, If } from 'type-fest';
+
+type IsAbsent<T> = Or<IsNull<T>, IsUndefined<T>>;
+
+type A = IsAbsent<null>;      //=> true
+type B = IsAbsent<undefined>; //=> true
+type C = IsAbsent<string>;    //=> false
+
+type WithDefault<T, Default> = If<IsAbsent<T>, Default, T>;
+
+type D = WithDefault<null, 'fallback'>;      //=> 'fallback'
+type E = WithDefault<undefined, 'fallback'>; //=> 'fallback'
+type F = WithDefault<'hello', 'fallback'>;   //=> 'hello'
+```
+
+**Checking all elements of a type list:**
+
+```typescript
+import type { AndAll, IsStringLiteral, IsLowercase } from 'type-fest';
+
+// Ensure a tuple contains only lowercase string literals
+type AllLowercaseLiterals<T extends readonly string[]> = AndAll<{
+  [K in keyof T]: T[K] extends string
+    ? AndAll<[IsStringLiteral<T[K]>, IsLowercase<T[K]>]>
+    : false;
+} extends readonly boolean[] ? {
+  [K in keyof T]: T[K] extends string
+    ? AndAll<[IsStringLiteral<T[K]>, IsLowercase<T[K]>]>
+    : false;
+} : never>;
+```
+
+**Combining strict alternatives with boolean logic:**
+
+```typescript
+import type { ExtendsStrict, And, IsNever } from 'type-fest';
+
+// Check that A strictly extends B AND B strictly extends A (i.e., they're equivalent)
+type StrictlyEqual<A, B> = And<ExtendsStrict<A, B>, ExtendsStrict<B, A>>;
+
+type A = StrictlyEqual<string, string>; //=> true
+type B = StrictlyEqual<string | number, number>; //=> false
+// Unlike `IsEqual`, won't be confused by union distribution
+```

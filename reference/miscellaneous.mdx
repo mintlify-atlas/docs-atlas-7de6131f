@@ -1,0 +1,510 @@
+---
+title: "Global types, config schemas, and simplification helpers"
+description: "Global scope helpers, typed package.json and tsconfig.json schemas, intersection simplification utilities, and strict improved built-in types."
+---
+
+Some types do not fit neatly into object manipulation, string handling, or nominal typing — they solve narrowly scoped but important problems: safely referencing globals, validating configuration files, flattening intersections for better IDE display, and correcting surprising edge cases in TypeScript's built-in utility types. This page covers all of them.
+
+## Global scope types
+
+TypeScript's `globalThis` is typed as a fixed interface. Adding properties requires a workaround. These types make that workaround cleaner.
+
+### `GlobalThis`
+
+```typescript
+export type GlobalThis = typeof globalThis;
+```
+
+A type alias for `typeof globalThis`. Use it as a base when extending the global scope locally — for example, when you want to cast `globalThis` to include extra properties without going through an unsafe `unknown` cast:
+
+```typescript
+import type {GlobalThis} from 'type-fest';
+
+type AppGlobals = GlobalThis & {
+  readonly RELEASE_VERSION: string;
+  readonly FEATURE_FLAGS: Record<string, boolean>;
+};
+
+const version = (globalThis as AppGlobals).RELEASE_VERSION;
+//=> string
+```
+
+Without `GlobalThis`, the equivalent cast is `globalThis as unknown as AppGlobals`, which is harder to read and easier to get wrong.
+
+### `FindGlobalType<Name>`
+
+```typescript
+export type FindGlobalType<Name extends string> =
+  typeof globalThis extends Record<Name, infer T> ? T : never;
+```
+
+Returns the type of a global variable by name, or `never` if no such global exists. This is useful for writing code that conditionally adapts to globals that may or may not be present in the environment.
+
+```typescript
+import type {FindGlobalType} from 'type-fest';
+
+declare global {
+  var APP_CONFIG: { apiUrl: string; debug: boolean };
+}
+
+type ConfigType = FindGlobalType<'APP_CONFIG'>;
+//=> { apiUrl: string; debug: boolean }
+
+type MissingType = FindGlobalType<'DOES_NOT_EXIST'>;
+//=> never
+```
+
+<Warning>
+  Only `var` declarations inside `declare global` blocks are visible on `globalThis`. Variables declared with `let` or `const` are not, even in a global scope, so `FindGlobalType` will return `never` for them.
+</Warning>
+
+### `FindGlobalInstanceType<Name>`
+
+```typescript
+export type FindGlobalInstanceType<Name extends string> =
+  Name extends string
+    ? typeof globalThis extends Record<Name, abstract new (...arguments_: any[]) => infer T>
+      ? T
+      : never
+    : never;
+```
+
+Like `FindGlobalType`, but looks up a constructor by name and returns the instance type. The primary use case is conditionally referencing DOM types only when the DOM library is included in the TypeScript compilation:
+
+```typescript
+import type {FindGlobalInstanceType} from 'type-fest';
+
+// Works whether or not the DOM library is present
+type PointLike = { x: number; y: number } | FindGlobalInstanceType<'DOMPoint'>;
+```
+
+<Note>
+  For `FindGlobalInstanceType` to work, the class must be declared as an `interface` plus a `var` constructor in a `declare global` block. A plain `class` declaration inside `declare global` does not add the constructor to `globalThis`.
+</Note>
+
+## Configuration file types
+
+### `PackageJson`
+
+`PackageJson` is a full TypeScript type for the npm `package.json` format. All fields are optional to match the reality of real-world package files, and the type includes every standardized field as well as common unofficial ones used by tools in the ecosystem.
+
+**Validating a package.json object**
+
+```typescript
+import type {PackageJson} from 'type-fest';
+
+function validatePackage(pkg: PackageJson): void {
+  if (!pkg.name) throw new Error('package.json is missing "name"');
+  if (!pkg.version) throw new Error('package.json is missing "version"');
+}
+```
+
+**Reading a package.json at runtime**
+
+```typescript
+import type {PackageJson} from 'type-fest';
+import {readFileSync} from 'node:fs';
+
+const pkg = JSON.parse(
+  readFileSync('./package.json', 'utf8')
+) as PackageJson;
+
+console.log(pkg.name, pkg.version);
+```
+
+**Extending `PackageJson` with custom fields**
+
+Tools often add non-standard keys. Use an intersection type to model this:
+
+```typescript
+import type {PackageJson} from 'type-fest';
+
+type MyPackageJson = PackageJson & {
+  myTool?: {
+    outputDir: string;
+    watch: boolean;
+  };
+};
+```
+
+<Tip>
+  The `PackageJson` namespace also exports sub-types such as `PackageJson.Person`, `PackageJson.Scripts`, and `PackageJson.ExportConditions` for use in more granular typing.
+</Tip>
+
+### `TsConfigJson`
+
+`TsConfigJson` is a full TypeScript type for `tsconfig.json`. It models every `compilerOptions` field, all root-level configuration keys (`include`, `exclude`, `extends`, `references`, etc.), and includes typed enumerations for values like `target`, `module`, `lib`, and `jsx`.
+
+```typescript
+import type {TsConfigJson} from 'type-fest';
+
+function applyConfig(config: TsConfigJson): void {
+  const options = config.compilerOptions ?? {};
+  const target = options.target;
+  //=> TsConfigJson.CompilerOptions.Target | undefined
+}
+```
+
+```typescript
+import type {TsConfigJson} from 'type-fest';
+import {readFileSync} from 'node:fs';
+
+const tsconfig = JSON.parse(
+  readFileSync('./tsconfig.json', 'utf8')
+) as TsConfigJson;
+
+if (tsconfig.compilerOptions?.strict !== true) {
+  console.warn('strict mode is not enabled');
+}
+```
+
+## Simplification helpers
+
+TypeScript intersection types (`A & B`) often display in your IDE as `A & B` rather than the merged object they represent. Simplification helpers force TypeScript to inline the intersection into a single object type, producing a more readable tooltip and helping with type assignability edge cases.
+
+### `Simplify<T>`
+
+```typescript
+export type Simplify<T> = {[KeyType in keyof T]: T[KeyType]} & {};
+```
+
+Flattens intersections and transforms interfaces into object types. The result is identical at the type level, but editors display it as a single expanded object rather than a chain of `&` expressions.
+
+```typescript
+import type {Simplify} from 'type-fest';
+
+type Position = { x: number; y: number };
+type Size     = { width: number; height: number };
+
+// IDE shows: Position & Size
+type Bounds = Position & Size;
+
+// IDE shows: { x: number; y: number; width: number; height: number }
+type BoundsFlat = Simplify<Position & Size>;
+```
+
+`Simplify` also converts an `interface` to a `type`, which matters for assignability to index-signature types like `Record<string, unknown>`:
+
+```typescript
+import type {Simplify} from 'type-fest';
+
+interface Config {
+  host: string;
+  port: number;
+}
+
+declare function send(data: Record<string, unknown>): void;
+
+const config: Config = { host: 'localhost', port: 8080 };
+
+// @ts-expect-error — interface is not sealed
+send(config);
+
+// Works — Simplify converts Config to a sealed object type
+send(config as Simplify<Config>);
+```
+
+### `SimplifyDeep<T, ExcludeType?>`
+
+```typescript
+export type SimplifyDeep<Type, ExcludeType = never> =
+  ConditionalSimplifyDeep<
+    Type,
+    ExcludeType | NonRecursiveType | Exclude<MapsSetsOrArrays, UnknownArray>,
+    object
+  >;
+```
+
+Like `Simplify`, but recursively descends into nested object types. Useful when an intersection contains nested intersections at multiple levels:
+
+```typescript
+import type {SimplifyDeep} from 'type-fest';
+
+type PositionX = { left: number; right: number };
+type PositionY = { top: number; bottom: number };
+
+type Props1 = { size: number; position: PositionY };
+type Props2 = { opacity: number; position: PositionX };
+
+type PropsFlat = SimplifyDeep<Props1 & Props2>;
+// {
+//   size: number;
+//   opacity: number;
+//   position: { top: number; bottom: number; left: number; right: number };
+// }
+```
+
+Pass a second type argument to exclude certain types from being simplified — for example, complex reused types that you want to keep as references:
+
+```typescript
+import type {SimplifyDeep} from 'type-fest';
+
+type ThemeTokens = { primary: string; secondary: string };
+
+type ComponentProps = { label: string; theme: ThemeTokens } &
+                     { disabled: boolean; theme: ThemeTokens };
+
+type Flat = SimplifyDeep<ComponentProps, ThemeTokens>;
+// { label: string; disabled: boolean; theme: ThemeTokens }
+// ThemeTokens is preserved as-is, not inlined
+```
+
+### `ConditionalSimplify<Type, ExcludeType?, IncludeType?>`
+
+```typescript
+export type ConditionalSimplify<
+  Type,
+  ExcludeType = never,
+  IncludeType = unknown
+> = Type extends ExcludeType
+  ? Type
+  : Type extends IncludeType
+    ? {[TypeKey in keyof Type]: Type[TypeKey]}
+    : Type;
+```
+
+A lower-level primitive underlying `Simplify`. It simplifies `Type` only when it extends `IncludeType`, and skips it when it extends `ExcludeType`. This gives you fine-grained control over which types are expanded.
+
+```typescript
+import type {ConditionalSimplify} from 'type-fest';
+
+// Simplify object intersections, but leave Set and Map untouched
+type SafeSimplify<T> = ConditionalSimplify<
+  T,
+  Set<unknown> | Map<unknown, unknown> | unknown[],
+  object
+>;
+
+type A = SafeSimplify<{ a: number } & { b: string }>;
+//=> { a: number; b: string }
+
+type B = SafeSimplify<Set<number> & Set<string>>;
+//=> Set<number> & Set<string>  (excluded, left as-is)
+```
+
+### `ConditionalSimplifyDeep<Type, ExcludeType?, IncludeType?>`
+
+```typescript
+export type ConditionalSimplifyDeep<
+  Type,
+  ExcludeType = never,
+  IncludeType = unknown
+> = Type extends ExcludeType
+  ? Type
+  : Type extends IncludeType
+    ? {[TypeKey in keyof Type]: ConditionalSimplifyDeep<Type[TypeKey], ExcludeType, IncludeType>}
+    : Type;
+```
+
+The recursive variant of `ConditionalSimplify`. Applies the same conditional logic at every depth of a nested object type. `SimplifyDeep` is implemented on top of this:
+
+```typescript
+import type {ConditionalSimplifyDeep} from 'type-fest';
+
+type A = { foo: { a: string } };
+type B = { foo: { b: string } };
+
+type Flat = ConditionalSimplifyDeep<A & B, never, object>;
+//=> { foo: { a: string; b: string } }
+```
+
+## Improved built-ins
+
+These types correct surprising or unsafe behaviour in TypeScript's built-in `extends`, `Extract`, `Exclude`, and literal-to-primitive conversions.
+
+### `ExtendsStrict<Left, Right>`
+
+```typescript
+export type ExtendsStrict<Left, Right> =
+  IsAny<Left | Right> extends true
+    ? true
+    : IsNever<Left> extends true
+      ? IsNever<Right>
+      : [Left] extends [Right]
+        ? true
+        : false;
+```
+
+A non-distributive, `never`-aware version of the `extends` keyword. The built-in `extends` distributes over unions (so `string | number extends number` becomes `boolean`), and it treats `never` as a bottom type that extends everything. `ExtendsStrict` wraps both sides in tuples to prevent distribution, and treats `never` as extending only itself:
+
+```typescript
+import type {ExtendsStrict} from 'type-fest';
+
+type T1 = ExtendsStrict<number | string, string>;
+//=> false  (built-in extends would give boolean)
+
+type T2 = ExtendsStrict<never, number>;
+//=> false  (built-in extends would give true)
+
+type T3 = ExtendsStrict<never, never>;
+//=> true
+
+type T4 = ExtendsStrict<string, number | string>;
+//=> true
+```
+
+### `ExtractStrict<T, U>`
+
+```typescript
+export type ExtractStrict<T, U extends /* constraint */> = Extract<T, U>;
+```
+
+A stricter `Extract<T, U>` that enforces every member of `U` actually matches something in `T`. If any member of `U` would extract nothing, TypeScript raises a compile-time error:
+
+```typescript
+import type {ExtractStrict} from 'type-fest';
+
+type Sizes = 'xs' | 's' | 'm' | 'l' | 'xl';
+
+type SmallSizes = ExtractStrict<Sizes, 'xs' | 's'>;
+//=> 'xs' | 's'
+
+// @ts-expect-error — 'xxl' is not in Sizes, so it can't extract anything
+type BadExtract = ExtractStrict<Sizes, 'xl' | 'xxl'>;
+```
+
+### `ExcludeStrict<T, U>`
+
+```typescript
+export type ExcludeStrict<T, U extends /* constraint */> = Exclude<T, U>;
+```
+
+A stricter `Exclude<T, U>` that enforces every member of `U` actually removes something from `T`. If a member of `U` is absent from `T`, TypeScript raises a compile-time error:
+
+```typescript
+import type {ExcludeStrict} from 'type-fest';
+
+type Sizes = 'xs' | 's' | 'm' | 'l' | 'xl';
+
+type LargeSizes = ExcludeStrict<Sizes, 'xs' | 's'>;
+//=> 'm' | 'l' | 'xl'
+
+// @ts-expect-error — 'xxl' is not in Sizes, so excluding it is a no-op
+type BadExclude = ExcludeStrict<Sizes, 'xl' | 'xxl'>;
+```
+
+### `ExcludeExactly<Union, Delete>`
+
+```typescript
+export type ExcludeExactly<Union, Delete> = /* ... */;
+```
+
+Unlike `Exclude<T, U>`, which removes any union member that extends `U`, `ExcludeExactly` removes members only when they are exactly `Delete`. This prevents over-broad exclusion when the types partially overlap:
+
+```typescript
+import type {ExcludeExactly} from 'type-fest';
+
+// Built-in Exclude removes string literals because they extend `string`
+type T1 = Exclude<'a' | 'b' | 1 | 2, string>;
+//=> 1 | 2
+
+// ExcludeExactly only removes exact matches
+type T2 = ExcludeExactly<'a' | 'b' | 1 | 2, string>;
+//=> 'a' | 'b' | 1 | 2  (no exact match for the primitive `string`)
+
+// Exact object matches work correctly
+type T3 = ExcludeExactly<{a: string} | {a: string; b: string}, {a: string}>;
+//=> {a: string; b: string}  (only the exact shape is removed)
+```
+
+### `LiteralToPrimitive<T>`
+
+```typescript
+export type LiteralToPrimitive<T> =
+  T extends number   ? number   :
+  T extends bigint   ? bigint   :
+  T extends string   ? string   :
+  T extends boolean  ? boolean  :
+  T extends symbol   ? symbol   :
+  T extends null     ? null     :
+  T extends undefined ? undefined :
+  never;
+```
+
+Given a literal type, returns the primitive type it belongs to. Useful for writing generic functions that must return the widened primitive regardless of which specific literal was passed:
+
+```typescript
+import type {LiteralToPrimitive} from 'type-fest';
+
+function add<T extends number | bigint | string>(
+  a: T,
+  b: T
+): LiteralToPrimitive<T> {
+  return (a as any) + b;
+}
+
+add('hello ', 'world');  //=> string
+add(1, 2);               //=> number
+add(10n, 5n);            //=> bigint
+```
+
+### `LiteralToPrimitiveDeep<T>`
+
+```typescript
+export type LiteralToPrimitiveDeep<T> = T extends object
+  ? T extends Array<infer U>
+    ? Array<LiteralToPrimitiveDeep<U>>
+    : {[K in keyof OmitIndexSignature<T>]: LiteralToPrimitiveDeep<T[K]>}
+  : LiteralToPrimitive<T>;
+```
+
+Like `LiteralToPrimitive`, but applied recursively through object and array types. Useful when you have a `const` object whose literal value types should be widened to their primitives — for instance, when accepting updates to a deeply const config:
+
+```typescript
+import type {LiteralToPrimitiveDeep} from 'type-fest';
+
+const defaults = {
+  host: 'localhost',
+  port: 3000,
+  tls: false,
+} as const;
+
+// `typeof defaults` locks every field to its literal value
+// LiteralToPrimitiveDeep widens each to its primitive
+type MutableConfig = LiteralToPrimitiveDeep<typeof defaults>;
+//=> { host: string; port: number; tls: boolean }
+
+declare function configure(config: MutableConfig): void;
+
+configure({ host: 'example.com', port: 443, tls: true }); // Ok
+```
+
+### `IterableElement<T>`
+
+```typescript
+export type IterableElement<TargetIterable> =
+  TargetIterable extends Iterable<infer ElementType>
+    ? ElementType
+    : TargetIterable extends AsyncIterable<infer ElementType>
+      ? ElementType
+      : never;
+```
+
+Extracts the element type from any `Iterable` or `AsyncIterable` — arrays, sets, maps, generators, streams, and custom iterables all work:
+
+```typescript
+import type {IterableElement} from 'type-fest';
+
+type ArrayEl = IterableElement<string[]>;
+//=> string
+
+type SetEl = IterableElement<Set<number>>;
+//=> number
+
+function* generateIds() {
+  yield 1;
+  yield 2;
+  yield 3;
+}
+
+type IdType = IterableElement<ReturnType<typeof generateIds>>;
+//=> number
+
+async function* streamLines() {
+  yield 'line one';
+  yield 'line two';
+}
+
+type LineType = IterableElement<ReturnType<typeof streamLines>>;
+//=> string
+```

@@ -1,80 +1,179 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get started with type-fest in your TypeScript project"
+description: "Install type-fest, configure TypeScript strict mode, and start importing utility types into your project — from object merging to deep partials."
 ---
 
-## Get started in three steps
+type-fest is a pure type-level library — it adds no runtime code to your project. Getting started is a matter of installing the package, confirming your TypeScript configuration meets the requirements, and importing the types you need. This guide walks through that setup and shows five concrete patterns you can apply immediately.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Install type-fest">
+    Add type-fest as a dependency. Because it only contains type declarations, it works equally well as a regular dependency or a dev dependency.
 
-### Step 1: Set up your local environment
+    <CodeGroup>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```bash npm
+    npm install type-fest
+    ```
 
-### Step 2: Deploy your changes
+    ```bash yarn
+    yarn add type-fest
+    ```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```bash pnpm
+    pnpm add type-fest
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    </CodeGroup>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    <Note>
+      type-fest is a pure ESM package. Make sure your project is set up for ESM (`"type": "module"` in `package.json`, or `.mts` file extensions).
+    </Note>
+  </Step>
 
-### Step 3: Go live
+  <Step title="Configure tsconfig.json">
+    type-fest requires `strict: true`. Open your `tsconfig.json` and confirm the following options are set:
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    ```json
+    {
+      "compilerOptions": {
+        "strict": true,
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext"
+      }
+    }
+    ```
 
-## Next steps
+    Without `strict: true`, some types will silently produce incorrect results. The library is only tested under strict mode.
 
-Now that you have your docs running, explore these key features:
+    <Warning>
+      TypeScript ≥ 5.9 is required. Run `tsc --version` to confirm. If you see a version below 5.9, upgrade with `npm install -D typescript@latest`.
+    </Warning>
+  </Step>
 
-<CardGroup cols={2}>
+  <Step title="Import and use types">
+    All types are exported from the `type-fest` package entry point. Always use `import type` to ensure the import is erased at compile time and does not affect your bundle.
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
+    ```typescript
+    import type { Except, Merge, PartialDeep, Simplify, LiteralUnion } from 'type-fest';
+    ```
 
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
+    You can import multiple types in a single statement. Each type is tree-shakeable at the type level — unused imports are stripped by the TypeScript compiler.
+  </Step>
 
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
+  <Step title="Your first working examples">
+    Here are five patterns drawn directly from the type-fest source that solve common everyday problems.
 
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
+    **Remove specific keys from an object type with `Except`**
 
-</CardGroup>
+    `Except` is a stricter alternative to the built-in `Omit`. Unlike `Omit`, it enforces that the keys you exclude actually exist on the source type, catching typos and rename refactors at compile time.
 
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+    ```typescript
+    import type { Except } from 'type-fest';
+
+    type Foo = {
+      unicorn: string;
+      rainbow: boolean;
+    };
+
+    type FooWithoutRainbow = Except<Foo, 'rainbow'>;
+    //=> {unicorn: string}
+
+    // Omit accepts arbitrary strings — Except does not:
+    // type Bad = Except<Foo, 'nonExistent'>; // Error: not a key of Foo
+    ```
+
+    **Merge two types so the second overrides the first with `Merge`**
+
+    TypeScript's `&` intersection operator intersects conflicting property types, often producing `never` on conflicts. `Merge` lets the second type cleanly override the first and flattens the result for readable IDE tooltips.
+
+    ```typescript
+    import type { Merge } from 'type-fest';
+
+    type Foo = {
+      a: string;
+      b: number;
+    };
+
+    type Bar = {
+      a: number; // Conflicts with Foo['a']
+      c: boolean;
+    };
+
+    // With plain `&`, conflicting `a` becomes `string & number` = `never`.
+    type WithIntersection = (Foo & Bar)['a'];
+    //=> never
+
+    // With Merge, `a` is cleanly overridden to `number`.
+    type WithMerge = Merge<Foo, Bar>['a'];
+    //=> number
+    ```
+
+    **Make every nested property optional with `PartialDeep`**
+
+    The built-in `Partial<T>` only applies one level deep. `PartialDeep` recurses through every nested object, Map, Set, and array so you can pass partial configuration or test fixtures without filling in every field.
+
+    ```typescript
+    import type { PartialDeep } from 'type-fest';
+
+    const settings = {
+      textEditor: {
+        fontSize: 14,
+        fontColor: '#000000',
+        fontWeight: 400,
+      },
+      autocomplete: false,
+      autosave: true,
+    };
+
+    const applySavedSettings = (saved: PartialDeep<typeof settings>) => ({
+      ...settings,
+      ...saved,
+      textEditor: { ...settings.textEditor, ...saved.textEditor },
+    });
+
+    applySavedSettings({ textEditor: { fontWeight: 500 } }); // OK
+    ```
+
+    **Flatten intersection types for readable IDE output with `Simplify`**
+
+    When you compose types using `&`, editors show the raw intersection rather than a flat object. `Simplify` (also called `Prettify` or `Expand` in other codebases) flattens the type to a single object literal that's easier to read in tooltips.
+
+    ```typescript
+    import type { Simplify } from 'type-fest';
+
+    type PositionProps = {
+      top: number;
+      left: number;
+    };
+
+    type SizeProps = {
+      width: number;
+      height: number;
+    };
+
+    // Hovering over Props in your editor shows the full flat object:
+    // {top: number; left: number; width: number; height: number}
+    type Props = Simplify<PositionProps & SizeProps>;
+    ```
+
+    **Preserve autocomplete for literal unions with `LiteralUnion`**
+
+    When you write `'dog' | 'cat' | string`, TypeScript collapses the literals into `string` and IDE autocomplete stops suggesting `'dog'` and `'cat'`. `LiteralUnion` works around this limitation while keeping the full string type.
+
+    ```typescript
+    import type { LiteralUnion } from 'type-fest';
+
+    // Without LiteralUnion: autocomplete offers no suggestions
+    type PetBad = 'dog' | 'cat' | string;
+
+    // With LiteralUnion: IDE still suggests 'dog' and 'cat'
+    type Pet = LiteralUnion<'dog' | 'cat', string>;
+
+    const myPet: Pet = ''; // IDE will suggest 'dog' and 'cat' here
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  Browse the full API in the reference pages. Each type includes its complete signature, use-case description, and worked examples drawn directly from the source.
+</Tip>

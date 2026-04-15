@@ -1,0 +1,779 @@
+---
+title: "Array and tuple utility types: a complete reference"
+description: "Reference for type-fest's array and tuple types: element access, fixed-size arrays, type-level slice and splice, tuple conversions, and collection entries."
+---
+
+TypeScript's tuple types can encode precise array shapes—exact lengths, heterogeneous element types, rest positions—but working with them programmatically requires a substantial amount of boilerplate. type-fest provides a comprehensive set of utilities that let you slice, splice, reverse, and convert tuples entirely at the type level, alongside helpers for element extraction, fixed-size arrays, and iterable membership, all without writing a single conditional type by hand.
+
+---
+
+## Array element access
+
+### `ArrayElement<T>`
+
+Extract the element type of an array or tuple. Returns `never` for non-array types, making it safe to use in generic constraints.
+
+```typescript
+import type { ArrayElement } from 'type-fest';
+
+type A = ArrayElement<string[]>;
+//=> string
+
+type B = ArrayElement<[1, 2, 3]>;
+//=> 1 | 2 | 3
+
+type C = ArrayElement<{ a: string }>;
+//=> never
+
+declare function getRandomElement<T extends readonly unknown[]>(
+  array: T
+): ArrayElement<T>;
+
+getRandomElement(['foo', 'bar', 'baz'] as const);
+//=> 'foo' | 'bar' | 'baz'
+```
+
+**Signature**
+
+```typescript
+export type ArrayElement<T> = T extends UnknownArray ? T[number] : never;
+```
+
+---
+
+### `LastArrayElement<T>`
+
+Extract the type of the last element of an array or tuple. Handles rest elements and optional trailing elements.
+
+```typescript
+import type { LastArrayElement } from 'type-fest';
+
+type A = LastArrayElement<[string, number, boolean]>;
+//=> boolean
+
+type B = LastArrayElement<['foo', 'bar']>;
+//=> 'bar'
+
+type C = LastArrayElement<string[]>;
+//=> string
+```
+
+**Signature**
+
+```typescript
+export type LastArrayElement<
+  Elements extends readonly unknown[],
+  ElementBeforeTailingSpreadElement = never,
+> = ...
+```
+
+---
+
+### `IterableElement<T>`
+
+Get the element type of any `Iterable` or `AsyncIterable`: arrays, `Set`, `Map`, generator functions, streams, and more.
+
+```typescript
+import type { IterableElement } from 'type-fest';
+
+// Array
+type A = IterableElement<string[]>;
+//=> string
+
+// Set with literal values
+const fruits = new Set(['apple', 'banana'] as const);
+type Fruit = IterableElement<typeof fruits>;
+//=> 'apple' | 'banana'
+
+// Generator function
+function* counter() {
+  yield 1;
+  yield 2;
+}
+type Counter = IterableElement<ReturnType<typeof counter>>;
+//=> number
+
+// Async generator
+async function* stream() {
+  yield 'chunk';
+}
+type Chunk = IterableElement<ReturnType<typeof stream>>;
+//=> string
+```
+
+**Signature**
+
+```typescript
+export type IterableElement<TargetIterable> =
+  TargetIterable extends Iterable<infer ElementType>
+    ? ElementType
+    : TargetIterable extends AsyncIterable<infer ElementType>
+      ? ElementType
+      : never;
+```
+
+---
+
+### `ArrayTail<T>`
+
+Return a tuple type with the first element removed. Useful for implementing type-level curry or variadic function overloads.
+
+```typescript
+import type { ArrayTail } from 'type-fest';
+
+type A = ArrayTail<[1, 2, 3]>;
+//=> [2, 3]
+
+type B = ArrayTail<readonly [1, 2, 3]>;
+//=> readonly [2, 3]
+
+type C = ArrayTail<[string, number?, ...boolean[]]>;
+//=> [number?, ...boolean[]]
+
+type D = ArrayTail<[]>;
+//=> []
+```
+
+**Signature**
+
+```typescript
+export type ArrayTail<TArray extends UnknownArray> = ...
+```
+
+<Accordion title="Implementing type-safe curry with ArrayTail">
+
+```typescript
+import type { ArrayTail } from 'type-fest';
+
+type Curry<Func> = Func extends (...args: infer Arguments) => infer Return
+  ? Arguments extends readonly []
+    ? Return
+    : (arg: Arguments[0]) => Curry<(...args: ArrayTail<Arguments>) => Return>
+  : never;
+
+declare function curry<Func extends Function>(fn: Func): Curry<Func>;
+declare function add(a: number, b: number): number;
+
+const curriedAdd = curry(add);
+//=> (a: number) => (b: number) => number
+```
+
+</Accordion>
+
+---
+
+## Fixed-size and typed arrays
+
+### `FixedLengthArray<Element, Length>`
+
+Create an array type of exactly `Length` elements that disallows length-mutating methods (`push`, `pop`, `splice`, `shift`, `unshift`).
+
+```typescript
+import type { FixedLengthArray } from 'type-fest';
+
+type RGB = FixedLengthArray<number, 3>;
+
+const color: RGB = [255, 128, 64]; // ok
+
+// @ts-expect-error — Property 'push' does not exist
+color.push(0);
+
+// @ts-expect-error — 4-element array is not assignable
+const invalid: RGB = [0, 128, 255, 0.5];
+```
+
+**Signature**
+
+```typescript
+export type FixedLengthArray<Element, Length extends number> =
+  Except<TupleOf<Length, Element>, ArrayLengthMutationKeys | number | 'length'>
+  & { readonly length: Length }
+  & ...
+```
+
+`FixedLengthArray` is assignable to `readonly [Element, Element, ...]` so it works as a function argument wherever a read-only tuple is expected.
+
+---
+
+### `ReadonlyTuple<Element, Length>`
+
+A read-only tuple of exactly `Length` elements.
+
+```typescript
+import type { ReadonlyTuple } from 'type-fest';
+
+type Team = ReadonlyTuple<string, 3>;
+
+const team: Team = ['Alice', 'Bob', 'Carol']; // ok
+
+// @ts-expect-error
+team.push('Dave');
+```
+
+**Signature**
+
+```typescript
+export type ReadonlyTuple<Element, Length extends number> =
+  Readonly<TupleOf<Length, Element>>;
+```
+
+<Warning>
+`ReadonlyTuple` is deprecated. Prefer `Readonly<TupleOf<Length, Element>>` directly. `ReadonlyTuple` will be removed in the next major version.
+</Warning>
+
+---
+
+### `TupleOf<Length, Fill?>`
+
+Create a tuple of `Length` elements, all of type `Fill` (defaults to `unknown`).
+
+```typescript
+import type { TupleOf } from 'type-fest';
+
+type RGB = TupleOf<3, number>;
+//=> [number, number, number]
+
+type Board = TupleOf<3, TupleOf<3, 'X' | 'O' | null>>;
+//=> [['X'|'O'|null, ...], ...]
+
+// Negative length → empty tuple
+type Empty = TupleOf<-3, string>;
+//=> []
+
+// Non-literal number → regular array
+type Arr = TupleOf<number, string>;
+//=> string[]
+```
+
+**Signature**
+
+```typescript
+export type TupleOf<Length extends number, Fill = unknown> = ...
+```
+
+---
+
+### `MultidimensionalArray<Element, Dimensions>`
+
+Create an n-dimensional mutable array type.
+
+```typescript
+import type { MultidimensionalArray } from 'type-fest';
+
+type Matrix2D = MultidimensionalArray<number, 2>;
+//=> number[][]
+
+type Cube = MultidimensionalArray<boolean, 3>;
+//=> boolean[][][]
+```
+
+**Signature**
+
+```typescript
+export type MultidimensionalArray<Element, Dimensions extends number> = ...
+```
+
+---
+
+### `MultidimensionalReadonlyArray<Element, Dimensions>`
+
+Create an n-dimensional readonly array type. Useful for immutable matrix operations.
+
+```typescript
+import type { MultidimensionalReadonlyArray } from 'type-fest';
+
+type ReadonlyMatrix = MultidimensionalReadonlyArray<number, 2>;
+//=> readonly (readonly number[])[]
+```
+
+**Signature**
+
+```typescript
+export type MultidimensionalReadonlyArray<Element, Dimensions extends number> = ...
+```
+
+---
+
+## Array operations (type-level)
+
+### `ArraySlice<T, Start?, End?>`
+
+Return the slice of a tuple from index `Start` to `End`, mirroring `Array.prototype.slice()`. Supports negative indices.
+
+```typescript
+import type { ArraySlice } from 'type-fest';
+
+type A = ArraySlice<[0, 1, 2, 3, 4], 0, -1>;
+//=> [0, 1, 2, 3]
+
+type B = ArraySlice<[0, 1, 2, 3, 4], 1, -2>;
+//=> [1, 2]
+
+type C = ArraySlice<[0, 1, 2, 3, 4], -2, 4>;
+//=> [3]
+```
+
+**Signature**
+
+```typescript
+export type ArraySlice<
+  Array_ extends readonly unknown[],
+  Start extends number = never,
+  End extends number = never,
+> = ...
+```
+
+---
+
+### `ArraySplice<T, Start, DeleteCount, Items?>`
+
+Produce a new tuple type with `DeleteCount` elements removed starting at `Start` and `Items` inserted in their place. Mirrors `Array.prototype.splice()`.
+
+```typescript
+import type { ArraySplice } from 'type-fest';
+
+type Months = ['January', 'April', 'June'];
+
+// Insert without removing
+type A = ArraySplice<Months, 1, 0, ['February', 'March']>;
+//=> ['January', 'February', 'March', 'April', 'June']
+
+// Remove one
+type B = ArraySplice<Months, 1, 1>;
+//=> ['January', 'June']
+
+// Replace one with two
+type C = ArraySplice<['January', 'Foo', 'April'], 1, 1, ['February', 'March']>;
+//=> ['January', 'February', 'March', 'April']
+```
+
+**Signature**
+
+```typescript
+export type ArraySplice<
+  T extends UnknownArray,
+  Start extends number,
+  DeleteCount extends number,
+  Items extends UnknownArray = [],
+> = ...
+```
+
+---
+
+### `ArrayReverse<T>`
+
+Reverse the order of elements in a tuple type.
+
+```typescript
+import type { ArrayReverse } from 'type-fest';
+
+type A = ArrayReverse<[string, number, boolean]>;
+//=> [boolean, number, string]
+
+type B = ArrayReverse<readonly [string, number, ...boolean[]]>;
+//=> readonly [...boolean[], number, string]
+
+type C = ArrayReverse<string[]>;
+//=> string[]
+```
+
+**Signature**
+
+```typescript
+export type ArrayReverse<TArray extends UnknownArray> = ...
+```
+
+<Note>
+When the input tuple contains optional elements, `ArrayReverse` returns a union of all possible reversed tuples.
+</Note>
+
+---
+
+### `ArrayLength<T>`
+
+Return the length of an array or tuple as a numeric type. Tuples resolve to a numeric literal; variable-length arrays resolve to `number`.
+
+```typescript
+import type { ArrayLength } from 'type-fest';
+
+type A = ArrayLength<[1, 2, 3]>;
+//=> 3
+
+type B = ArrayLength<string[]>;
+//=> number
+
+// Check if a type has fixed length
+type IsFixed<T extends readonly unknown[]> =
+  number extends ArrayLength<T> ? false : true;
+
+type C = IsFixed<[1, 2]>;
+//=> true
+
+type D = IsFixed<string[]>;
+//=> false
+```
+
+**Signature**
+
+```typescript
+export type ArrayLength<T extends readonly unknown[]> = T['length'];
+```
+
+---
+
+### `ArrayIndices<T>`
+
+Produce a union of all valid numeric indices for a constant array or tuple.
+
+```typescript
+import type { ArrayIndices, ArrayValues } from 'type-fest';
+
+const weekdays = [
+  'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'
+] as const;
+
+type WeekdayIndex = ArrayIndices<typeof weekdays>;
+//=> 0 | 1 | 2 | 3 | 4 | 5 | 6
+
+type WeekdayName = ArrayValues<typeof weekdays>;
+
+const getDay = (i: WeekdayIndex): WeekdayName => weekdays[i];
+```
+
+**Signature**
+
+```typescript
+export type ArrayIndices<Element extends readonly unknown[]> =
+  Exclude<Partial<Element>['length'], Element['length']>;
+```
+
+---
+
+### `ArrayValues<T>`
+
+Produce a union of all value types in a constant array or tuple. Equivalent to `T[number]` but more self-documenting.
+
+```typescript
+import type { ArrayValues } from 'type-fest';
+
+const directions = ['north', 'south', 'east', 'west'] as const;
+
+type Direction = ArrayValues<typeof directions>;
+//=> 'north' | 'south' | 'east' | 'west'
+```
+
+**Signature**
+
+```typescript
+export type ArrayValues<T extends readonly unknown[]> = T[number];
+```
+
+---
+
+## Tuple conversions
+
+### `TupleToUnion<T>`
+
+Convert a tuple or array type into a union of its elements.
+
+```typescript
+import type { TupleToUnion } from 'type-fest';
+
+const destinations = ['a', 'b', 'c'] as const;
+
+type Destination = TupleToUnion<typeof destinations>;
+//=> 'a' | 'b' | 'c'
+```
+
+**Signature**
+
+```typescript
+export type TupleToUnion<ArrayType> =
+  ArrayType extends readonly unknown[] ? ArrayType[number] : never;
+```
+
+---
+
+### `UnionToTuple<T>`
+
+Convert a union type into a tuple of its members. The order of elements is not guaranteed and may change between TypeScript versions.
+
+```typescript
+import type { UnionToTuple } from 'type-fest';
+
+type Numbers = 1 | 2 | 3;
+type NumbersTuple = UnionToTuple<Numbers>;
+//=> [1, 2, 3]
+
+const pets = { dog: '🐶', cat: '🐱', snake: '🐍' };
+type PetList = UnionToTuple<keyof typeof pets>;
+//=> ['dog', 'cat', 'snake']
+```
+
+**Signature**
+
+```typescript
+export type UnionToTuple<T, L = UnionMember<T>> = ...
+```
+
+<Warning>
+The element order in the resulting tuple is an implementation detail of TypeScript's internal union representation. Do not rely on a specific order—it may change across TypeScript versions.
+</Warning>
+
+---
+
+### `TupleToObject<T>`
+
+Transform a tuple into an object, where each numeric index becomes a key.
+
+```typescript
+import type { TupleToObject } from 'type-fest';
+
+type A = TupleToObject<[number, string, boolean]>;
+//=> { 0: number; 1: string; 2: boolean }
+
+// Optional elements
+type B = TupleToObject<[number, string?, boolean?]>;
+//=> { 0: number; 1?: string; 2?: boolean }
+
+// Readonly tuple
+type C = TupleToObject<readonly [number, string?]>;
+//=> { readonly 0: number; readonly 1?: string }
+```
+
+**Signature**
+
+```typescript
+export type TupleToObject<TArray extends UnknownArray> = ...
+```
+
+<Note>
+Tuple labels (named tuple elements) are lost in the transformation. `TupleToObject<[x: number, y: number]>` produces `{0: number; 1: number}`, not `{x: number; y: number}`.
+</Note>
+
+---
+
+### `SplitOnRestElement<T, Options?>`
+
+Split a tuple into three parts: elements before the rest element, the rest element itself, and elements after the rest element. Missing parts are represented as empty tuples.
+
+```typescript
+import type { SplitOnRestElement } from 'type-fest';
+
+type A = SplitOnRestElement<[number, ...string[], boolean]>;
+//=> [[number], string[], [boolean]]
+
+type B = SplitOnRestElement<readonly [...boolean[], string]>;
+//=> readonly [[], boolean[], [string]]
+
+// No rest element
+type C = SplitOnRestElement<[number, string]>;
+//=> [[number, string], [], []]
+```
+
+**Signature**
+
+```typescript
+export type SplitOnRestElement<
+  Array_ extends UnknownArray,
+  Options extends SplitOnRestElementOptions = {},
+> = ...
+```
+
+---
+
+### `ExtractRestElement<T>`
+
+Extract the type of the rest (spread) element from a tuple. Returns `never` if there is no rest element.
+
+```typescript
+import type { ExtractRestElement } from 'type-fest';
+
+type A = ExtractRestElement<[number, ...string[], string, 'foo']>;
+//=> string
+
+type B = ExtractRestElement<[...boolean[], string]>;
+//=> boolean
+
+// No rest element
+type C = ExtractRestElement<[number, string]>;
+//=> never
+```
+
+**Signature**
+
+```typescript
+export type ExtractRestElement<T extends UnknownArray> =
+  SplitOnRestElement<T>[1][number];
+```
+
+---
+
+### `ExcludeRestElement<T>`
+
+Produce a tuple with the rest element removed, keeping only the statically-typed positions.
+
+```typescript
+import type { ExcludeRestElement } from 'type-fest';
+
+type A = ExcludeRestElement<[number, ...string[], string, 'foo']>;
+//=> [number, string, 'foo']
+
+type B = ExcludeRestElement<[...boolean[], string]>;
+//=> [string]
+
+// No rest element — unchanged
+type C = ExcludeRestElement<[number, string]>;
+//=> [number, string]
+```
+
+**Signature**
+
+```typescript
+export type ExcludeRestElement<Array_ extends UnknownArray> = ...
+```
+
+---
+
+## Includes and membership
+
+### `Includes<T, Item>`
+
+Check whether a tuple contains a specific item using strict equality. Returns a boolean literal type.
+
+```typescript
+import type { Includes } from 'type-fest';
+
+type HasRed = Includes<['red', 'green', 'blue'], 'red'>;
+//=> true
+
+type HasYellow = Includes<['red', 'green', 'blue'], 'yellow'>;
+//=> false
+
+// Conditional type based on membership
+type RequiresPrimary<Colors extends string[]> =
+  Includes<Colors, 'red'> extends true ? 'has red' : 'no red';
+```
+
+**Signature**
+
+```typescript
+export type Includes<Value extends readonly any[], Item> = ...
+```
+
+---
+
+### `Arrayable<T>`
+
+Express that a value may be either a single item or an array of items. Commonly used in function parameters that accept one or many values.
+
+```typescript
+import type { Arrayable } from 'type-fest';
+
+function process(input: Arrayable<string>) {
+  const items = Array.isArray(input) ? input : [input];
+  for (const item of items) {
+    console.log(item);
+  }
+}
+
+process('hello');           // single string
+process(['hello', 'world']); // array of strings
+```
+
+**Signature**
+
+```typescript
+export type Arrayable<T> = T | T[];
+```
+
+---
+
+### `Join<T, Delimiter>`
+
+Join a tuple of strings/numbers/booleans/bigints into a single string literal type using `Delimiter`.
+
+```typescript
+import type { Join } from 'type-fest';
+
+type Path = Join<['user', 'address', 'city'], '.'>;
+//=> 'user.address.city'
+
+type CssValue = Join<[10, 'px', ' ', 20, 'px'], ''>;
+//=> '10px 20px'
+```
+
+**Signature**
+
+```typescript
+export type Join<
+  Items extends readonly JoinableItem[],
+  Delimiter extends string,
+> = ...
+```
+
+---
+
+## Entries
+
+### `Entry<T>`
+
+Describe the type of a single key-value pair as returned by the `entries()` method on objects, arrays, maps, and sets.
+
+```typescript
+import type { Entry } from 'type-fest';
+
+type ObjEntry = Entry<{ someKey: number }>;
+//=> ['someKey', number]
+
+type ArrEntry = Entry<string[]>;
+//=> [number, string]
+
+type MapEntry = Entry<Map<string, number>>;
+//=> [string, number]
+
+type SetEntry = Entry<Set<boolean>>;
+//=> [boolean, boolean]
+```
+
+**Signature**
+
+```typescript
+export type Entry<BaseType> =
+  BaseType extends Map<unknown, unknown> ? [key, value]
+  : BaseType extends Set<unknown> ? [item, item]
+  : BaseType extends readonly unknown[] ? [number, element]
+  : BaseType extends object ? [keyof BaseType, BaseType[keyof BaseType]]
+  : never;
+```
+
+---
+
+### `Entries<T>`
+
+Describe the full array of key-value pairs returned by the `entries()` method—equivalent to `Array<Entry<T>>`.
+
+```typescript
+import type { Entries } from 'type-fest';
+
+type ObjEntries = Entries<{ a: number; b: string }>;
+//=> Array<['a' | 'b', number | string]>
+
+type ArrEntries = Entries<string[]>;
+//=> Array<[number, string]>
+
+// Cast entries in a type-safe way
+const obj = { a: 1, b: 2 } as const;
+const entries = Object.entries(obj) as Entries<typeof obj>;
+```
+
+**Signature**
+
+```typescript
+export type Entries<BaseType> =
+  BaseType extends Map<unknown, unknown> ? MapEntries<BaseType>
+  : BaseType extends Set<unknown> ? SetEntries<BaseType>
+  : BaseType extends readonly unknown[] ? ArrayEntries<BaseType>
+  : BaseType extends object ? ObjectEntries<BaseType>
+  : never;
+```

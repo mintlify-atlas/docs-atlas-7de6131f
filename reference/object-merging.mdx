@@ -1,0 +1,340 @@
+---
+title: "Object merging and combining types reference"
+description: "Reference for type-fest's merging types: override keys cleanly, merge deeply, enforce mutual exclusion, and combine union object types into a single shape."
+---
+
+Merging two object types in TypeScript is deceptively tricky. The `&` intersection operator intersects conflicting property types, which often results in `never`. Spreading two object literals gives an imprecise inferred type. type-fest provides a range of merging strategies — from simple key override, to deep recursive merge, to mutually exclusive structures — so you can choose the semantics that match your runtime behavior.
+
+## The problem with `&`
+
+Before reaching for a merge type, it helps to understand why native TypeScript intersection falls short:
+
+```typescript
+type Foo = {a: string; b: number};
+type Bar = {a: number; c: boolean};
+
+// With &, conflicting keys are intersected — often becoming never
+type WithAnd = (Foo & Bar)['a'];
+//=> string & number => never
+```
+
+`Merge` fixes this by letting the second type win:
+
+```typescript
+import type { Merge } from 'type-fest';
+
+type WithMerge = Merge<Foo, Bar>['a'];
+//=> number
+```
+
+---
+
+## `Merge<Destination, Source>`
+
+Merge two types where keys from `Source` override keys from `Destination`. The result is a flat, simplified type (via `Simplify`) rather than an intersection.
+
+```typescript
+import type { Merge } from 'type-fest';
+
+type Foo = {a: string; b: number};
+type Bar = {a: number; c: boolean};
+
+type FooBar = Merge<Foo, Bar>;
+//=> {a: number; b: number; c: boolean}
+```
+
+`Merge` also correctly handles index signatures, merging them independently from literal property keys:
+
+```typescript
+import type { Merge } from 'type-fest';
+
+type Foo = {
+  [x: string]: unknown;
+  foo: string;
+  bar: symbol;
+};
+
+type Bar = {
+  [x: number]: number;
+  bar: Date;
+  baz: boolean;
+};
+
+type FooBar = Merge<Foo, Bar>;
+// {
+//   [x: string]: unknown;
+//   [x: number]: number;
+//   foo: string;
+//   bar: Date;
+//   baz: boolean;
+// }
+```
+
+<Note>
+`Merge` distributes over union types in both `Destination` and `Source`, so it works correctly when either argument is a union.
+</Note>
+
+---
+
+## `ObjectMerge<First, Second>`
+
+A more precise merge that models the actual runtime behavior of object spread (`{...a, ...b}`) and `Object.assign`. Unlike `Merge`, it accounts for index signatures in both objects and reflects the fact that an index signature in `Second` can widen the type of a literal key in `First`.
+
+```typescript
+import type { ObjectMerge } from 'type-fest';
+
+// Simple key override
+type Result = ObjectMerge<{foo: string; bar: string}, {foo: number; baz: number}>;
+//=> {foo: number; baz: number; bar: string}
+```
+
+Where `ObjectMerge` diverges from `Merge` is its handling of index signatures:
+
+```typescript
+import type { ObjectMerge } from 'type-fest';
+
+const left: {a: string} = {a: '1'};
+const right: {[x: string]: number} = {a: 1};
+
+// TypeScript's spread inference is unsound here:
+const inferred = {...left, ...right};
+inferred.a.toUpperCase(); // No compile error, but fails at runtime
+
+// ObjectMerge correctly widens 'a' to string | number
+declare const merged: ObjectMerge<typeof left, typeof right>;
+//=> {[x: string]: string | number; a: string | number}
+
+// @ts-expect-error
+merged.a.toUpperCase(); // Correctly errors at compile time
+```
+
+It also works correctly when merging generic type arguments in functions:
+
+```typescript
+import type { ObjectMerge } from 'type-fest';
+
+function mergeObjects<T extends object, U extends object>(left: T, right: U) {
+  return {...left, ...right} as unknown as ObjectMerge<T, U>;
+}
+
+const result = mergeObjects({b: 1}, {b: 'one'});
+//=> {b: string}
+
+const {b} = result;
+//=> string
+```
+
+<Tip>
+Use `ObjectMerge` when you need to accurately type the result of `Object.assign` or spread syntax in generic contexts, or when index signatures are involved. Use `Merge` for straightforward key overriding without index signature concerns.
+</Tip>
+
+---
+
+## `MergeDeep<Destination, Source, Options?>`
+
+Merge two objects or arrays/tuples recursively. Properties that exist in both are merged when possible; otherwise the source value replaces the destination value. Top-level arrays are always spread into a union; inner arrays default to replace mode.
+
+```typescript
+import type { MergeDeep } from 'type-fest';
+
+type Foo = {
+  life: number;
+  items: string[];
+  a: {b: string; c: boolean; d: number[]};
+};
+
+type Bar = {
+  name: string;
+  items: number[];
+  a: {b: number; d: boolean[]};
+};
+
+type FooBar = MergeDeep<Foo, Bar>;
+// {
+//   life: number;
+//   name: string;
+//   items: number[];       — inner arrays replaced by default
+//   a: {b: number; c: boolean; d: boolean[]};
+// }
+```
+
+Change inner array behavior with `arrayMergeMode`:
+
+```typescript
+import type { MergeDeep } from 'type-fest';
+
+type FooBarSpread = MergeDeep<Foo, Bar, {arrayMergeMode: 'spread'}>;
+// {
+//   life: number;
+//   name: string;
+//   items: (string | number)[];   — spreads both element types
+//   a: {b: number; c: boolean; d: (number | boolean)[]};
+// }
+```
+
+**Options (`MergeDeepOptions`):**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `arrayMergeMode` | `'replace'` | `'replace'` keeps source array; `'spread'` unions element types |
+| `recurseIntoArrays` | `false` | When `true`, recursively merge elements inside arrays/tuples |
+
+Merging arrays directly:
+
+```typescript
+import type { MergeDeep } from 'type-fest';
+
+type ArrayMerge = MergeDeep<string[], number[]>;
+//=> (string | number)[]
+
+type TupleMerge = MergeDeep<[1, 2, 3], ['a', 'b']>;
+//=> (1 | 2 | 3 | 'a' | 'b')[]
+```
+
+Using `recurseIntoArrays` to deeply merge array elements:
+
+```typescript
+import type { MergeDeep } from 'type-fest';
+
+type Foo = {foo: 'foo'; fooBar: string[]};
+type Bar = {bar: 'bar'; fooBar: number[]};
+
+type Deep = MergeDeep<Foo[], Bar[], {recurseIntoArrays: true}>;
+//=> {foo: 'foo'; bar: 'bar'; fooBar: number[]}[]
+```
+
+<Warning>
+`MergeDeep` is marked as experimental because it depends on `ConditionalSimplifyDeep`, which is itself experimental.
+</Warning>
+
+Use `MergeDeep` at runtime by pairing it with a function declaration:
+
+```typescript
+import type { MergeDeep, MergeDeepOptions } from 'type-fest';
+
+declare function mergeDeep<Destination, Source, Options extends MergeDeepOptions = {}>(
+  destination: Destination,
+  source: Source,
+  options?: Options,
+): MergeDeep<Destination, Source, Options>;
+```
+
+---
+
+## `MergeExclusive<FirstType, SecondType>`
+
+Create a type that has **mutually exclusive** keys. A value can have the keys from `FirstType` or the keys from `SecondType`, but not both simultaneously.
+
+```typescript
+import type { MergeExclusive } from 'type-fest';
+
+type ExclusiveVariation1 = {exclusive1: boolean};
+type ExclusiveVariation2 = {exclusive2: string};
+
+type ExclusiveOptions = MergeExclusive<ExclusiveVariation1, ExclusiveVariation2>;
+
+let options: ExclusiveOptions;
+
+options = {exclusive1: true};           // OK
+options = {exclusive2: 'hi'};           // OK
+
+// @ts-expect-error
+options = {exclusive1: true, exclusive2: 'hi'}; // Error — cannot have both
+```
+
+This is useful for discriminated union-style APIs where exactly one variant is valid at a time.
+
+---
+
+## `OverrideProperties<TOriginal, TOverride>`
+
+Similar to `Merge`, but enforces that the override keys already exist on the original type. This prevents you from accidentally overriding a property that does not exist.
+
+```typescript
+import type { OverrideProperties } from 'type-fest';
+
+type Foo = {a: string; b: string};
+
+type Bar = OverrideProperties<Foo, {b: number}>;
+//=> {a: string; b: number}
+
+// @ts-expect-error
+type Bad = OverrideProperties<Foo, {c: number}>;
+// Error: type '{ c: number; }' does not satisfy the constraint '{ c: never; }'
+```
+
+<Note>
+`OverrideProperties` is stricter than `Merge`. Use it when you want to guarantee that your overrides target real properties — not invented ones.
+</Note>
+
+---
+
+## `Spread<FirstType, SecondType>`
+
+Model the precise type that TypeScript would infer from `{...first, ...second}`. Unlike `Merge`, `Spread` preserves the optionality semantics of spread: optional keys in `SecondType` do not fully override keys in `FirstType`.
+
+```typescript
+import type { Spread } from 'type-fest';
+
+type Foo = {a: number; b?: string};
+type Bar = {b?: number; c: boolean};
+
+type FooBar = Spread<Foo, Bar>;
+//=> {a: number; b?: string | number; c: boolean}
+```
+
+Also works for arrays:
+
+```typescript
+import type { Spread } from 'type-fest';
+
+type Numbers = number[];
+type Strings = string[];
+
+type Merged = Spread<Numbers, Strings>;
+//=> (number | string)[]
+```
+
+---
+
+## `SharedUnionFields<Union>`
+
+Extract only the fields that are present in **all** members of a union. The value types of shared fields are combined into a union.
+
+```typescript
+import type { SharedUnionFields } from 'type-fest';
+
+type Cat = {name: string; type: 'cat'; catType: string};
+type Dog = {name: string; type: 'dog'; dogType: string};
+
+type Shared = SharedUnionFields<Cat | Dog>;
+//=> {name: string; type: 'cat' | 'dog'}
+```
+
+---
+
+## `AllUnionFields<Union>`
+
+Create a merged type that exposes **all** fields from every union member. Fields that only exist in some members become optional.
+
+```typescript
+import type { AllUnionFields } from 'type-fest';
+
+type Cat = {name: string; type: 'cat'; catType: string};
+type Dog = {name: string; type: 'dog'; dogType: string};
+
+type All = AllUnionFields<Cat | Dog>;
+// {
+//   name: string;
+//   type: 'cat' | 'dog';
+//   catType?: string;
+//   dogType?: string;
+// }
+```
+
+Compare with `SharedUnionFields`:
+
+| Type | What is included | Member-exclusive keys |
+|------|-----------------|----------------------|
+| `SharedUnionFields<T>` | Only keys in all members | Omitted |
+| `AllUnionFields<T>` | Keys from any member | Included, made optional |

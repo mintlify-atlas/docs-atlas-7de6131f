@@ -1,0 +1,175 @@
+---
+title: "Async type utilities reference"
+description: "Utilities for typing async functions, extracting resolved return types, and converting sync function types to their async equivalents."
+---
+
+TypeScript's built-in async utilities — `ReturnType`, `Awaited`, and `Promise` — are powerful on their own, but combining them correctly is repetitive. type-fest provides three focused types that cover the most common async typing patterns: accepting both sync and async values, unwrapping the resolved type of an async function, and deriving an async version of a sync function type.
+
+## Promisable\<T\>
+
+`Promisable<T>` represents a value that may be either `T` itself or a `PromiseLike<T>`. Use it for callbacks and parameters that should work with both synchronous return values and promises, without forcing callers to wrap plain values in `Promise.resolve`.
+
+### Signature
+
+```typescript
+import type { Promisable } from 'type-fest';
+
+type Promisable<T> = T | PromiseLike<T>;
+```
+
+### Example
+
+```typescript
+import type { Promisable } from 'type-fest';
+
+async function logger(getLogEntry: () => Promisable<string>): Promise<void> {
+  const entry = await getLogEntry();
+  console.log(entry);
+}
+
+// Both of these are valid callers:
+await logger(() => 'synchronous log entry');
+await logger(() => Promise.resolve('async log entry'));
+await logger(async () => fetchLogEntryFromRemote());
+```
+
+### Common use case
+
+```typescript
+import type { Promisable } from 'type-fest';
+
+// Middleware that can return a response directly or asynchronously
+type Middleware = (request: Request) => Promisable<Response>;
+
+const syncMiddleware: Middleware = req => new Response('ok');
+const asyncMiddleware: Middleware = async req => {
+  const data = await fetchData(req.url);
+  return new Response(data);
+};
+```
+
+<Tip>
+  `Promisable<T>` is equivalent to the type of the value passed to the `.then()` callback. It is also the ideal type for plugin hooks and lifecycle callbacks where you want to support both sync and async implementations without complicating your internal logic — just `await` the result either way.
+</Tip>
+
+---
+
+## AsyncReturnType\<T\>
+
+`AsyncReturnType<T>` extracts the **resolved value type** from a function that returns a `Promise`. It is shorthand for `Awaited<ReturnType<T>>` and removes the need to repeat that combination everywhere you need the inner type of an async function.
+
+### Signature
+
+```typescript
+import type { AsyncReturnType } from 'type-fest';
+
+// Internal constraint
+type AsyncFunction = (...arguments_: any[]) => PromiseLike<unknown>;
+
+type AsyncReturnType<Target extends AsyncFunction> = Awaited<ReturnType<Target>>;
+```
+
+### Example
+
+```typescript
+import type { AsyncReturnType } from 'type-fest';
+
+declare function fetchUser(id: string): Promise<{ id: string; name: string; role: string }>;
+
+// Resolves to: { id: string; name: string; role: string }
+type User = AsyncReturnType<typeof fetchUser>;
+
+declare function renderUser(user: User): string;
+
+const user = await fetchUser('123');
+renderUser(user); // TypeScript knows user matches User
+```
+
+### Common use case
+
+```typescript
+import type { AsyncReturnType } from 'type-fest';
+
+// Keep a loader function and its return type in sync automatically
+async function loadConfig() {
+  const response = await fetch('/api/config');
+  return response.json() as Promise<{ theme: string; locale: string }>;
+}
+
+type Config = AsyncReturnType<typeof loadConfig>;
+// Config = { theme: string; locale: string }
+
+function applyConfig(config: Config): void {
+  document.documentElement.lang = config.locale;
+}
+```
+
+<Note>
+  `AsyncReturnType` requires its type argument to extend `AsyncFunction`, which means the function must return a `PromiseLike`. Passing a synchronous function type will produce a compile error. Use the built-in `ReturnType` for synchronous functions.
+</Note>
+
+---
+
+## Asyncify\<T\>
+
+`Asyncify<T>` creates an **async version of a synchronous function type** by wrapping the return type in `Promise<…>`. The parameter types are preserved exactly. Use it to avoid duplicating function type signatures when you need both sync and async variants.
+
+### Signature
+
+```typescript
+import type { Asyncify } from 'type-fest';
+
+type Asyncify<Function_ extends (...arguments_: any[]) => any> =
+  SetReturnType<Function_, Promise<Awaited<ReturnType<Function_>>>>;
+```
+
+### Example
+
+```typescript
+import type { Asyncify } from 'type-fest';
+
+type Config = { featureFlags: Record<string, boolean> };
+
+declare function loadConfigSync(path: string): Config;
+
+type LoadConfigAsync = Asyncify<typeof loadConfigSync>;
+//=> (path: string) => Promise<Config>
+
+// Implement the async version without re-typing the parameters
+const loadConfigAsync: LoadConfigAsync = async path => {
+  const raw = await fs.readFile(path, 'utf8');
+  return JSON.parse(raw) as Config;
+};
+```
+
+### Common use case
+
+```typescript
+import type { Asyncify } from 'type-fest';
+
+// You have a sync transformer defined in a shared contract
+type Transform = (input: string, options: { trim: boolean }) => string;
+
+// Derive the async version for an async implementation
+type AsyncTransform = Asyncify<Transform>;
+//=> (input: string, options: { trim: boolean }) => Promise<string>
+
+// Use as a callback type that accepts either flavour
+type Plugin = {
+  transform: Transform | AsyncTransform;
+};
+```
+
+<Tip>
+  If a synchronous function already returns a `Promise`, `Asyncify` still produces the correct type. `Awaited<ReturnType<…>>` unwraps the inner type first, so you will never end up with `Promise<Promise<T>>`.
+</Tip>
+
+---
+
+## Quick comparison
+
+| Type | Input | Output |
+|---|---|---|
+| `Promisable<T>` | A value type `T` | `T \| PromiseLike<T>` — for parameters that accept either |
+| `AsyncReturnType<Fn>` | An async function type | The unwrapped resolved type of its return value |
+| `Asyncify<Fn>` | A sync (or async) function type | The same function with its return wrapped in `Promise<…>` |

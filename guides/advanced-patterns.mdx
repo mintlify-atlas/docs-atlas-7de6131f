@@ -1,0 +1,438 @@
+---
+title: "Advanced TypeScript patterns using type-fest utilities"
+description: "Master branded types with Tagged, type-safe path access with Get and Paths, conditional filtering, union manipulation, and Exact type enforcement."
+---
+
+type-fest goes beyond simple utility types to provide tools for tackling some of TypeScript's most challenging design problems: preventing accidental type confusion through nominal typing, generating type-safe property paths, filtering types conditionally, manipulating unions, and enforcing strict structural equality. This guide walks through each of these advanced patterns with real examples.
+
+## Nominal and branded types with Tagged
+
+### The problem: structural typing confusion
+
+TypeScript uses structural typing, meaning two types with the same shape are interchangeable—even when they represent semantically different things. This can lead to subtle bugs:
+
+```typescript
+type UserId = number;
+type OrderId = number;
+
+function getUser(id: UserId) { /* ... */ }
+function getOrder(id: OrderId) { /* ... */ }
+
+const orderId: OrderId = 42;
+
+// TypeScript accepts this—but it's wrong at runtime!
+getUser(orderId); // No error ← bug
+```
+
+### The solution: Tagged
+
+`Tagged` attaches an invisible "tag" to the underlying type that the TypeScript compiler uses to distinguish values, without hiding the underlying type's usability:
+
+```typescript
+import type { Tagged, UnwrapTagged } from 'type-fest';
+
+type UserId = Tagged<number, 'UserId'>;
+type OrderId = Tagged<number, 'OrderId'>;
+
+function createUserId(id: number): UserId {
+  return id as UserId;
+}
+
+declare function getUser(id: UserId): void;
+
+const userId = createUserId(42);
+const orderId = 99 as OrderId;
+
+// Now this is a compile error:
+// @ts-expect-error
+getUser(orderId); // Error: Argument of type 'OrderId' is not assignable to parameter of type 'UserId'
+
+// But you can still use tagged values as their underlying type:
+const nextId = userId + 1; // number arithmetic still works
+```
+
+**Type signature:**
+
+```typescript
+export type Tagged<Type, TagName extends PropertyKey, TagMetadata = never> =
+  Type & Tag<TagName, TagMetadata>;
+```
+
+### Multiple tags
+
+A single type can carry multiple tags by applying `Tagged` repeatedly. This is useful for modeling types that must satisfy several independent constraints simultaneously:
+
+```typescript
+import type { Tagged } from 'type-fest';
+
+type Url = Tagged<string, 'URL'>;
+type SpecialCacheKey = Tagged<Url, 'SpecialCacheKey'>;
+
+// Equivalent shorthand using a union of tag names:
+type SpecialCacheKey2 = Tagged<string, 'URL' | 'SpecialCacheKey'>;
+```
+
+### UnwrapTagged
+
+Use `UnwrapTagged` to recover the underlying type when you need to use tagged values as object keys or work around TS4058 export errors:
+
+```typescript
+import type { Tagged, UnwrapTagged } from 'type-fest';
+
+type AccountType = Tagged<'SAVINGS' | 'CHECKING', 'AccountType'>;
+
+const moneyByAccountType: Record<UnwrapTagged<AccountType>, number> = {
+  SAVINGS: 99,
+  CHECKING: 0.1,
+};
+
+// Without UnwrapTagged this would fail:
+// Property 'SAVINGS' does not exist on type...
+const savings = moneyByAccountType.SAVINGS; // OK
+```
+
+### Tag metadata
+
+Tags can carry type-level metadata, enabling richer type relationships:
+
+```typescript
+import type { Tagged, GetTagMetadata } from 'type-fest';
+
+// A string that represents valid JSON encoding type T
+type JsonOf<T> = Tagged<string, 'JSON', T>;
+
+function stringify<T>(it: T) {
+  return JSON.stringify(it) as JsonOf<T>;
+}
+
+function parse<T extends JsonOf<unknown>>(it: T) {
+  return JSON.parse(it) as GetTagMetadata<T, 'JSON'>;
+}
+
+const x = stringify({ hello: 'world' });
+const parsed = parse(x);
+// typeof parsed => { hello: string }
+```
+
+---
+
+## Type-level path access with Get and Paths
+
+### Paths
+
+`Paths` generates a union of every valid dot-notation path through a type. This gives you a fully type-safe way to work with deeply nested property access:
+
+```typescript
+import type { Paths } from 'type-fest';
+
+type Project = {
+  filename: string;
+  listA: string[];
+  listB: [{ filename: string }];
+  folder: {
+    subfolder: {
+      filename: string;
+    };
+  };
+};
+
+type ProjectPaths = Paths<Project>;
+//=> 'filename' | 'listA' | 'listB' | 'folder' |
+//   `listA.${number}` | 'listB.0' | 'listB.0.filename' |
+//   'folder.subfolder' | 'folder.subfolder.filename'
+
+declare function open<Path extends ProjectPaths>(path: Path): void;
+
+open('filename');              // OK
+open('folder.subfolder');      // OK
+open('folder.subfolder.filename'); // OK
+// @ts-expect-error
+open('foo');                   // TypeError: not a valid path
+```
+
+Control path generation with options:
+
+```typescript
+import type { Paths } from 'type-fest';
+
+type Post = {
+  id: number;
+  author: {
+    id: number;
+    name: { first: string; last: string };
+  };
+};
+
+// Only leaf paths (no intermediate objects):
+type LeafPaths = Paths<Post, { leavesOnly: true }>;
+//=> 'id' | 'author.id' | 'author.name.first' | 'author.name.last'
+
+// Only paths at depth 1:
+type DepthOne = Paths<Post, { depth: 1 }>;
+//=> 'author.id' | 'author.name'
+```
+
+### Get
+
+`Get` traverses a type using a dot-notation (or bracket-notation) path, returning the type at that location:
+
+```typescript
+import type { Get } from 'type-fest';
+
+declare function get<BaseType, const Path extends string | readonly string[]>(
+  object: BaseType,
+  path: Path,
+): Get<BaseType, Path>;
+
+type ApiResponse = {
+  hits: {
+    hits: Array<{
+      _id: string;
+      _source: {
+        name: Array<{ given: string[]; family: string }>;
+        birthDate: string;
+      };
+    }>;
+  };
+};
+
+const getName = (apiResponse: ApiResponse) =>
+  get(apiResponse, 'hits.hits[0]._source.name');
+//=> Array<{ given: string[]; family: string }> | undefined
+
+// Also supports a readonly array of strings as the path:
+const getNameWithPathArray = (apiResponse: ApiResponse) =>
+  get(apiResponse, ['hits', 'hits', '0', '_source', 'name']);
+```
+
+Use `strict: false` when you know the path will always exist (removes `| undefined` from the return type):
+
+```typescript
+import type { Get } from 'type-fest';
+
+type A = Get<string[], '3', { strict: false }>;
+//=> string  (no undefined)
+
+type B = Get<Record<string, string>, 'foo', { strict: true }>;
+//=> string | undefined  (default)
+```
+
+---
+
+## Conditional filtering
+
+type-fest provides three complementary types for selecting or rejecting keys based on their value types.
+
+### ConditionalKeys
+
+Returns a union of the keys whose values extend the given condition:
+
+```typescript
+import type { ConditionalKeys } from 'type-fest';
+
+type Example = {
+  a: string;
+  b: string | number;
+  c?: string;
+  d: {};
+};
+
+type StringKeysOnly = ConditionalKeys<Example, string>;
+//=> 'a'
+
+// Include optional keys by unioning with undefined:
+type StringKeysAndOptional = ConditionalKeys<Example, string | undefined>;
+//=> 'a' | 'c'
+```
+
+### ConditionalPick
+
+Builds a new object type containing only the keys that match the condition:
+
+```typescript
+import type { Primitive, ConditionalPick } from 'type-fest';
+
+class Awesome {
+  constructor(
+    public name: string,
+    public successes: number,
+    public failures: bigint,
+  ) {}
+
+  run() { /* ... */ }
+}
+
+type PrimitiveFields = ConditionalPick<Awesome, Primitive>;
+//=> {name: string; successes: number; failures: bigint}
+```
+
+### ConditionalExcept
+
+The inverse of `ConditionalPick`—removes keys whose values match the condition:
+
+```typescript
+import type { ConditionalExcept } from 'type-fest';
+
+type Example = {
+  a: string;
+  b: string | number;
+  c: () => void;
+  d: {};
+};
+
+// Remove all function-valued keys:
+type WithoutFunctions = ConditionalExcept<Example, (...args: any[]) => any>;
+//=> {a: string; b: string | number; d: {}}
+```
+
+<Tip>
+Use `ConditionalPick` and `ConditionalExcept` together with `Primitive` to cleanly separate data properties from method properties in class types.
+</Tip>
+
+---
+
+## Union manipulation
+
+TypeScript's union types are expressive, but working with them at the type level requires additional tools.
+
+### UnionToIntersection
+
+Converts a union of object types into their intersection—useful when you need a type that satisfies all members of a union simultaneously:
+
+```typescript
+import type { UnionToIntersection } from 'type-fest';
+
+type Union = { the(): void } | { great(arg: string): void } | { escape: boolean };
+
+type Intersection = UnionToIntersection<Union>;
+//=> {the(): void} & {great(arg: string): void} & {escape: boolean}
+```
+
+**Type signature:**
+
+```typescript
+export type UnionToIntersection<Union> = (
+  Union extends unknown
+    ? (distributedUnion: Union) => void
+    : never
+) extends ((mergedIntersection: infer Intersection) => void)
+  ? Intersection & Union
+  : never;
+```
+
+### KeysOfUnion
+
+Extracts all keys from every member of a union type, producing a union of all possible keys:
+
+```typescript
+import type { KeysOfUnion } from 'type-fest';
+
+type Cat = { name: string; meow(): void };
+type Dog = { name: string; breed: string; bark(): void };
+
+type PetKeys = KeysOfUnion<Cat | Dog>;
+//=> 'name' | 'meow' | 'breed' | 'bark'
+```
+
+### DistributedOmit and DistributedPick
+
+TypeScript's built-in `Omit` and `Pick` do not distribute over unions. type-fest's distributed variants do:
+
+```typescript
+import type { DistributedOmit, DistributedPick } from 'type-fest';
+
+type Cat = { name: string; age: number; meow(): void };
+type Dog = { name: string; age: number; bark(): void };
+
+// Built-in Omit collapses the union:
+type OmitAge = Omit<Cat | Dog, 'age'>;
+//=> { name: string }  ← lost meow and bark!
+
+// DistributedOmit preserves each union member:
+type DistributedOmitAge = DistributedOmit<Cat | Dog, 'age'>;
+//=> { name: string; meow(): void } | { name: string; bark(): void }
+
+// Pick only the shared properties from each member:
+type DistributedPickName = DistributedPick<Cat | Dog, 'name'>;
+//=> { name: string } | { name: string }
+```
+
+---
+
+## Exact types
+
+TypeScript's structural typing allows objects with extra properties to be assigned to types that don't declare those properties (under certain conditions). `Exact` prevents this by ensuring a type has no more properties than declared:
+
+```typescript
+import type { Exact } from 'type-fest';
+
+type OnlyHasX = Exact<{ x: number }, { x: number; y: number }>;
+//=> never  (because { x: number; y: number } has an extra key 'y')
+
+function configure<Config extends Exact<AllowedConfig, Config>>(config: Config): void {
+  // Config must not have any properties beyond what AllowedConfig declares
+}
+
+type AllowedConfig = {
+  timeout: number;
+  retries: number;
+};
+
+configure({ timeout: 1000, retries: 3 });          // OK
+// @ts-expect-error
+configure({ timeout: 1000, retries: 3, foo: 'x' }); // Error: extra property 'foo'
+```
+
+<Note>
+`Exact` works by checking that no keys in the provided type are absent from the target type. It differs from TypeScript's excess property checking, which only applies to fresh object literals—not variables.
+</Note>
+
+---
+
+## RequireAtLeastOne and RequireExactlyOne
+
+These types model common API design constraints: "you must provide at least one of these options" or "you must provide exactly one of these options."
+
+### RequireAtLeastOne
+
+```typescript
+import type { RequireAtLeastOne } from 'type-fest';
+
+type Responder = {
+  text?: () => string;
+  json?: () => string;
+  secure?: boolean;
+};
+
+const responder: RequireAtLeastOne<Responder, 'text' | 'json'> = {
+  json: () => '{"message": "ok"}',
+  secure: true,
+};
+
+// @ts-expect-error — must provide at least one of text or json
+const badResponder: RequireAtLeastOne<Responder, 'text' | 'json'> = {
+  secure: true,
+};
+```
+
+### RequireExactlyOne
+
+```typescript
+import type { RequireExactlyOne } from 'type-fest';
+
+type Responder = {
+  text: () => string;
+  json: () => string;
+  secure: boolean;
+};
+
+const responder: RequireExactlyOne<Responder, 'text' | 'json'> = {
+  // Providing both text AND json would be a compile error
+  json: () => '{"message": "ok"}',
+  secure: true,
+};
+```
+
+<Tip>
+`RequireExactlyOne` is ideal for discriminated-union-like constraints where exactly one variant must be chosen—for example, a component that accepts either a `label` string or a `renderLabel` function, but not both.
+</Tip>

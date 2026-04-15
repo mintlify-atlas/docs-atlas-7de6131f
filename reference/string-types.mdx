@@ -1,0 +1,357 @@
+---
+title: "String manipulation utility types: complete reference"
+description: "A complete reference for type-fest's template-literal string manipulation types: Trim, Split, Replace, Words, StringSlice, Join, LiteralUnion, and more."
+---
+
+TypeScript's template literal type system—introduced in 4.1—allows types to be constructed by pattern-matching and transforming string literals entirely at the type level, with no runtime overhead. type-fest builds on this foundation to provide a complete toolkit for string manipulation, literal-union ergonomics, and function signature rewriting, all of which operate on exact string literal types and preserve their precision throughout your type definitions.
+
+## String operations
+
+### `Trim<S>`
+
+Remove leading and trailing whitespace from a string literal.
+
+```typescript
+import type { Trim } from 'type-fest';
+
+type A = Trim<'  hello  '>;
+//=> 'hello'
+
+type B = Trim<'\t  foo\n'>;
+//=> 'foo'
+```
+
+**Signature**
+
+```typescript
+export type Trim<V extends string> = TrimLeft<TrimRight<V>>;
+```
+
+---
+
+### `Split<S, Delimiter, Options?>`
+
+Split a string into a tuple at every occurrence of `Delimiter`. Mirrors the behavior of `String.prototype.split` but returns a typed tuple rather than `string[]`.
+
+```typescript
+import type { Split } from 'type-fest';
+
+type Parts = Split<'foo,bar,baz', ','>;
+//=> ['foo', 'bar', 'baz']
+
+type Chars = Split<'abc', ''>;
+//=> ['a', 'b', 'c']
+```
+
+**Signature**
+
+```typescript
+export type Split<
+  S extends string,
+  Delimiter extends string,
+  Options extends SplitOptions = {},
+> = ...
+```
+
+<Tip>
+By default `strictLiteralChecks` is `true`. When `S` or `Delimiter` contains a non-literal span such as `` `on${string}` ``, the result is `string[]`. Set `{strictLiteralChecks: false}` to allow partial matches.
+</Tip>
+
+---
+
+### `Replace<Input, Search, Replacement, Options?>`
+
+Replace one (or all) occurrences of `Search` inside `Input` with `Replacement`. The return type is the exact resulting string literal.
+
+```typescript
+import type { Replace } from 'type-fest';
+
+type A = Replace<'hello ?', '?', 'world'>;
+//=> 'hello world'
+
+type B = Replace<'10:42:00', ':', '-', { all: true }>;
+//=> '10-42-00'
+
+type C = Replace<'__name__', '__', '', { all: true }>;
+//=> 'name'
+```
+
+**Signature**
+
+```typescript
+export type Replace<
+  Input extends string,
+  Search extends string,
+  Replacement extends string,
+  Options extends ReplaceOptions = {},
+> = ...
+```
+
+Pass `{ all: true }` in `Options` to replace every occurrence rather than only the first.
+
+---
+
+### `Words<S, Options?>`
+
+Tokenise a string the same way Lodash's `_.words()` does: split on case boundaries, word separators (`-`, `_`, space, etc.), and optionally on numeric sequences or punctuation.
+
+```typescript
+import type { Words } from 'type-fest';
+
+type W1 = Words<'helloWorld'>;
+//=> ['hello', 'World']
+
+type W2 = Words<'hello-world'>;
+//=> ['hello', 'world']
+
+type W3 = Words<'lifeIs42'>;
+//=> ['life', 'Is', '42']
+
+type W4 = Words<'p2pNetwork', { splitOnNumbers: false }>;
+//=> ['p2p', 'Network']
+
+type W5 = Words<'hello:world', { splitOnPunctuation: true }>;
+//=> ['hello', 'world']
+```
+
+**Signature**
+
+```typescript
+export type Words<
+  Sentence extends string,
+  Options extends WordsOptions = {},
+> = ...
+```
+
+`Words` is the foundation of all case-conversion types in type-fest. The `splitOnNumbers` option defaults to `true`; `splitOnPunctuation` defaults to `false`.
+
+---
+
+### `StringSlice<S, Start?, End?>`
+
+Return a string slice of a given character range, mirroring `String.prototype.slice()`. Negative indices count from the end.
+
+```typescript
+import type { StringSlice } from 'type-fest';
+
+type A = StringSlice<'abcde', 0, 2>;
+//=> 'ab'
+
+type B = StringSlice<'abcde', 1>;
+//=> 'bcde'
+
+type C = StringSlice<'abcde', 0, -1>;
+//=> 'abcd'
+
+type D = StringSlice<'abcde', -2, -1>;
+//=> 'd'
+```
+
+**Signature**
+
+```typescript
+export type StringSlice<
+  S extends string,
+  Start extends number = never,
+  End extends number = never,
+> = ...
+```
+
+Internally `StringSlice` converts the string to a character array, delegates to `ArraySlice`, then re-joins with `Join`.
+
+---
+
+### `StringRepeat<Input, Count>`
+
+Produce a string consisting of `Count` copies of `Input`, mirroring `String.prototype.repeat()`. The return type is the exact repeated literal.
+
+```typescript
+import type { StringRepeat } from 'type-fest';
+
+declare function repeat<S extends string, N extends number>(
+  s: S, n: N
+): StringRepeat<S, N>;
+
+repeat('foo', 2);
+//=> 'foofoo'
+
+repeat('=', 3);
+//=> '==='
+```
+
+**Signature**
+
+```typescript
+export type StringRepeat<Input extends string, Count extends number> = ...
+```
+
+<Note>
+Passing a negative `Count` resolves to `never`. Passing the non-literal `number` type resolves to `string`.
+</Note>
+
+---
+
+### `RemovePrefix<S, Prefix, Options?>`
+
+Remove a leading prefix from a string literal. Distributes over unions.
+
+```typescript
+import type { RemovePrefix } from 'type-fest';
+
+type A = RemovePrefix<'on-change', 'on-'>;
+//=> 'change'
+
+type B = RemovePrefix<'sm:flex' | 'sm:p-4' | 'sm:gap-2', 'sm:'>;
+//=> 'flex' | 'p-4' | 'gap-2'
+
+type C = RemovePrefix<'on-change', 'off-'>;
+//=> 'on-change'
+```
+
+**Signature**
+
+```typescript
+export type RemovePrefix<
+  S extends string,
+  Prefix extends string,
+  Options extends RemovePrefixOptions = {},
+> = ...
+```
+
+<Warning>
+When `Prefix` is a non-literal type such as `` `${string}-` ``, the default `{ strict: true }` mode returns `string` because the exact prefix is unknown at compile time. Set `{ strict: false }` only if you understand the implications—it can produce results that don't match runtime behavior.
+</Warning>
+
+---
+
+### `Join<T, Delimiter>`
+
+Join a tuple of strings (and/or numbers, booleans, bigints) into a single string literal using `Delimiter`. Mirrors `Array.prototype.join`.
+
+```typescript
+import type { Join } from 'type-fest';
+
+type A = Join<['foo', 'bar', 'baz'], '.'>;
+//=> 'foo.bar.baz'
+
+type B = Join<[1, 2, 3], '-'>;
+//=> '1-2-3'
+
+// Useful for dot-notation path generation
+type Path = Join<['user', 'address', 'city'], '.'>;
+//=> 'user.address.city'
+```
+
+**Signature**
+
+```typescript
+export type Join<
+  Items extends readonly JoinableItem[],
+  Delimiter extends string,
+> = ...
+```
+
+`null` and `undefined` items are serialised as empty strings, matching the runtime `Array#join` contract.
+
+---
+
+## Union & literal types
+
+### `LiteralUnion<LiteralType, BaseType>`
+
+TypeScript collapses literal completions when a union includes the broad primitive type. For example:
+
+```typescript
+// Before — no autocomplete for 'red' or 'blue'
+type Color = 'red' | 'blue' | string;
+const c: Color = ''; // IDE suggests nothing useful
+```
+
+`LiteralUnion` preserves autocomplete by intersecting the primitive with `Record<never, never>`, which is structurally identical to `string` but keeps TypeScript from erasing the literal members:
+
+```typescript
+import type { LiteralUnion } from 'type-fest';
+
+// After — IDE suggests 'red' and 'blue'
+type Color = LiteralUnion<'red' | 'blue', string>;
+const c: Color = ''; // autocomplete: 'red', 'blue'
+```
+
+**Signature**
+
+```typescript
+export type LiteralUnion<
+  LiteralType,
+  BaseType extends Primitive,
+> = LiteralType | (BaseType & Record<never, never>);
+```
+
+<Accordion title="Why does the trick work?">
+TypeScript's autocomplete logic treats `string & Record<never, never>` as an opaque branded string rather than the plain `string` widening. This prevents the IDE from hiding the literal members. The types are assignable in both directions, so there is no runtime difference whatsoever.
+</Accordion>
+
+This is a [known TypeScript issue (microsoft/TypeScript#29729)](https://github.com/Microsoft/TypeScript/issues/29729) and `LiteralUnion` will be removed once TypeScript resolves it upstream.
+
+---
+
+## Function signature types
+
+### `SetReturnType<F, ReturnType>`
+
+Create a new function type with the same parameters as `F` but with `ReturnType` as its return type. Useful for wrapping functions that catch exceptions and return `undefined` on failure, or for mock factories.
+
+```typescript
+import type { SetReturnType } from 'type-fest';
+
+type Fn = (foo: string, bar: number) => boolean;
+
+type SafeFn = SetReturnType<Fn, boolean | undefined>;
+//=> (foo: string, bar: number) => boolean | undefined
+
+type AsyncFn = SetReturnType<Fn, Promise<boolean>>;
+//=> (foo: string, bar: number) => Promise<boolean>
+```
+
+**Signature**
+
+```typescript
+export type SetReturnType<
+  Function_ extends (...arguments_: any[]) => any,
+  TypeToReturn,
+> = ...
+```
+
+The `this` fake parameter is preserved when present.
+
+---
+
+### `SetParameterType<F, P>`
+
+Replace one or more parameter types in an existing function signature. Provide a numeric index map `P` (or a tuple of the replacement types) to selectively override parameters while keeping the rest unchanged.
+
+```typescript
+import type { SetParameterType } from 'type-fest';
+
+type HandleMessage = (data: unknown, message: string, ...args: any[]) => void;
+
+// Replace specific parameters by index
+type HandleOk = SetParameterType<HandleMessage, { 0: { ok: true }; 1: 'ok' }>;
+//=> (data: { ok: true }, message: 'ok', ...args: any[]) => void
+
+// Or supply a full tuple
+type HandleError = SetParameterType<HandleMessage, [data: { error: string }, message: 'error']>;
+//=> (data: { error: string }, message: 'error', ...args: any[]) => void
+```
+
+**Signature**
+
+```typescript
+export type SetParameterType<
+  Function_ extends (...arguments_: any[]) => unknown,
+  P extends Record<number, unknown>,
+> = ...
+```
+
+<Note>
+`SetParameterType` does not recompute the return type when parameters change. If your return type is inferred from a parameter, use `SetReturnType` alongside it or provide an explicit return type annotation.
+</Note>

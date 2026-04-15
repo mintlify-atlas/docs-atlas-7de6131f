@@ -1,0 +1,605 @@
+---
+title: "Type guard and type checking reference"
+description: "Reference for type-fest's Is* and If* types that reliably check special types like any, never, unknown, literals, and object keys."
+---
+
+TypeScript's `extends` keyword is powerful but has several well-known edge cases with special types. Writing `any extends string` evaluates to `true`, `never extends string` evaluates to `true` (vacuously), and `unknown extends string` evaluates to `false` — none of which match the intuitive intent. type-fest provides a full suite of `Is*` predicates and `If*` conditional types that handle these edge cases correctly, giving you reliable type-level introspection without surprising behavior.
+
+## Checking special types
+
+These types inspect whether `T` is one of TypeScript's special top or bottom types.
+
+<Warning>
+Do not use raw `extends` to check for `any` or `never`. `any extends string` is `true` even though `any` is not `string`. Use `IsAny` and `IsNever` instead.
+</Warning>
+
+### `IsAny<T>`
+
+```typescript
+export type IsAny<T> = 0 extends 1 & NoInfer<T> ? true : false;
+```
+
+Returns `true` only when `T` is exactly `any`. The trick uses the fact that `any` intersected with anything produces `any`, making `0 extends 1 & any` evaluate to `true`.
+
+```typescript
+import type { IsAny } from 'type-fest';
+
+type A = IsAny<any>;     //=> true
+type B = IsAny<unknown>; //=> false
+type C = IsAny<never>;   //=> false
+type D = IsAny<string>;  //=> false
+```
+
+Use-case — prevent `any` from bypassing generic constraints:
+
+```typescript
+import type { IsAny } from 'type-fest';
+
+function get<O extends (IsAny<O> extends true ? {} : Record<string, number>), K extends keyof O>(
+  object: O,
+  key: K,
+) {
+  return object[key];
+}
+```
+
+### `IsNever<T>`
+
+```typescript
+export type IsNever<T> = [T] extends [never] ? true : false;
+```
+
+Returns `true` only when `T` is `never`. Wrapping in a tuple `[T]` prevents union distribution, which would otherwise cause `never extends never` to short-circuit to `never` instead of `true`.
+
+```typescript
+import type { IsNever } from 'type-fest';
+
+type A = IsNever<never>;   //=> true
+type B = IsNever<any>;     //=> false
+type C = IsNever<unknown>; //=> false
+type D = IsNever<string>;  //=> false
+```
+
+<Warning>
+Without `IsNever`, a distributive conditional type instantiated with `never` collapses to `never` rather than evaluating. Always guard with `IsNever` when `never` is a valid input.
+
+```typescript
+// Broken — returns `never` instead of `false`
+type IsTrue<T> = T extends true ? true : false;
+type X = IsTrue<never>; //=> never
+
+// Fixed
+type IsTrueFixed<T> = IsNever<T> extends true ? false : T extends true ? true : false;
+type Y = IsTrueFixed<never>; //=> false
+```
+</Warning>
+
+### `IsUnknown<T>`
+
+```typescript
+export type IsUnknown<T> = (
+  unknown extends T
+    ? IsNull<T> extends false ? true : false
+    : false
+);
+```
+
+Returns `true` only when `T` is `unknown`. Distinguishes `unknown` from `any` by checking that `T` does not accept `null` (which `any` does).
+
+```typescript
+import type { IsUnknown } from 'type-fest';
+
+type A = IsUnknown<unknown>; //=> true
+type B = IsUnknown<any>;     //=> false
+type C = IsUnknown<never>;   //=> false
+type D = IsUnknown<string>;  //=> false
+```
+
+### `IsNull<T>`
+
+```typescript
+export type IsNull<T> = [T] extends [null] ? true : false;
+```
+
+Returns `true` only when `T` is exactly `null`. Tuple wrapping prevents distribution.
+
+```typescript
+import type { IsNull } from 'type-fest';
+
+type NonNullFallback<T, Fallback> = IsNull<T> extends true ? Fallback : T;
+
+type A = NonNullFallback<null, string>;   //=> string
+type B = NonNullFallback<number, string>; //=> number
+```
+
+### `IsUndefined<T>`
+
+```typescript
+export type IsUndefined<T> = [T] extends [undefined] ? true : false;
+```
+
+Returns `true` only when `T` is exactly `undefined`.
+
+```typescript
+import type { IsUndefined } from 'type-fest';
+
+type UndefinedFallback<T, Fallback> = IsUndefined<T> extends true ? Fallback : T;
+
+type A = UndefinedFallback<undefined, string>; //=> string
+type B = UndefinedFallback<number, string>;    //=> number
+```
+
+### `IsOptional<T>`
+
+```typescript
+export type IsOptional<T> = IsAny<T> extends true ? true : Extract<T, undefined> extends never ? false : true;
+```
+
+Returns `true` when `T` includes `undefined` in its union — i.e., when a value of type `T` can be absent. Note this is about the type including `undefined`, not whether an object key is marked optional.
+
+```typescript
+import type { IsOptional } from 'type-fest';
+
+type A = IsOptional<string>;                  //=> false
+type B = IsOptional<string | undefined>;      //=> true
+type C = IsOptional<string | null>;           //=> false
+type D = IsOptional<string | null | undefined>; //=> true
+```
+
+### `IsNullable<T>`
+
+```typescript
+export type IsNullable<T> = IsAny<T> extends true ? true : Extract<T, null> extends never ? false : true;
+```
+
+Returns `true` when `T` includes `null`. Note that TypeScript's built-in `NonNullable` removes both `null` and `undefined`, which is a broader operation than just checking for nullable.
+
+```typescript
+import type { IsNullable } from 'type-fest';
+
+type A = IsNullable<string>;                  //=> false
+type B = IsNullable<string | null>;           //=> true
+type C = IsNullable<string | undefined>;      //=> false
+type D = IsNullable<string | null | undefined>; //=> true
+```
+
+---
+
+## Checking literal types
+
+These types distinguish literal types (e.g., `'hello'`, `42`, `true`) from their wide primitive counterparts (`string`, `number`, `boolean`).
+
+### `IsLiteral<T>`
+
+```typescript
+export type IsLiteral<T> =
+  IsPrimitive<T> extends true
+    ? IsNotFalse<IsStringLiteral<T> | IsNumericLiteral<T> | IsBooleanLiteral<T> | IsSymbolLiteral<T>>
+    : false;
+```
+
+Returns `true` when `T` is any primitive literal type — a string, number, bigint, boolean, or symbol literal.
+
+```typescript
+import type { IsLiteral } from 'type-fest';
+
+type A = IsLiteral<1>;           //=> true
+type B = IsLiteral<number>;      //=> false
+type C = IsLiteral<'type-fest'>; //=> true
+type D = IsLiteral<string>;      //=> false
+type E = IsLiteral<true>;        //=> true
+type F = IsLiteral<boolean>;     //=> false
+```
+
+### `IsStringLiteral<T>`
+
+```typescript
+export type IsStringLiteral<S> = IfNotAnyOrNever<S,
+  _IsStringLiteral<CollapseLiterals<S extends TagContainer<any> ? UnwrapTagged<S> : S>>,
+  false, false>;
+```
+
+Returns `true` when `T` is a finite string literal. Template literal types with infinite members (e.g., `` `on${string}` ``) return `false`.
+
+```typescript
+import type { IsStringLiteral } from 'type-fest';
+
+type A = IsStringLiteral<'hello'>;         //=> true
+type B = IsStringLiteral<string>;          //=> false
+type C = IsStringLiteral<`on${string}`>;   //=> false
+
+type CapitalizedString<T extends string> =
+  IsStringLiteral<T> extends true ? Capitalize<T> : string;
+```
+
+### `IsNumericLiteral<T>`
+
+```typescript
+export type IsNumericLiteral<T> = LiteralChecks<T, number | bigint>;
+```
+
+Returns `true` when `T` is a `number` or `bigint` literal.
+
+```typescript
+import type { IsNumericLiteral } from 'type-fest';
+
+type A = IsNumericLiteral<42>;     //=> true
+type B = IsNumericLiteral<42n>;    //=> true
+type C = IsNumericLiteral<number>; //=> false
+```
+
+### `IsBooleanLiteral<T>`
+
+```typescript
+export type IsBooleanLiteral<T> = LiteralCheck<T, boolean>;
+```
+
+Returns `true` when `T` is exactly `true` or `false` (not the wide `boolean` type).
+
+```typescript
+import type { IsBooleanLiteral } from 'type-fest';
+
+type A = IsBooleanLiteral<true>;    //=> true
+type B = IsBooleanLiteral<false>;   //=> true
+type C = IsBooleanLiteral<boolean>; //=> false
+```
+
+### `IsSymbolLiteral<T>`
+
+```typescript
+export type IsSymbolLiteral<T> = LiteralCheck<T, symbol>;
+```
+
+Returns `true` when `T` is a `unique symbol` literal.
+
+```typescript
+import type { IsSymbolLiteral } from 'type-fest';
+
+declare const sym: unique symbol;
+
+type A = IsSymbolLiteral<typeof sym>; //=> true
+type B = IsSymbolLiteral<symbol>;     //=> false
+```
+
+### `IsLowercase<T>`
+
+```typescript
+export type IsLowercase<S extends string> = AllExtend<_IsLowercase<S>, true>;
+```
+
+Returns `true` when every character of string literal `S` is lowercase. Returns `boolean` for the wide `string` type.
+
+```typescript
+import type { IsLowercase } from 'type-fest';
+
+type A = IsLowercase<'abc'>;    //=> true
+type B = IsLowercase<'Abc'>;    //=> false
+type C = IsLowercase<string>;   //=> boolean
+```
+
+### `IsUppercase<T>`
+
+```typescript
+export type IsUppercase<S extends string> = AllExtend<_IsUppercase<S>, true>;
+```
+
+Returns `true` when every character of string literal `S` is uppercase.
+
+```typescript
+import type { IsUppercase } from 'type-fest';
+
+type A = IsUppercase<'ABC'>;   //=> true
+type B = IsUppercase<'Abc'>;   //=> false
+type C = IsUppercase<string>;  //=> boolean
+```
+
+---
+
+## Checking structural types
+
+These types inspect the shape or classification of a type rather than its identity.
+
+### `IsTuple<T>`
+
+```typescript
+export type IsTuple<
+  TArray extends UnknownArray,
+  Options extends IsTupleOptions = {},
+> = _IsTuple<TArray, ApplyDefaultOptions<IsTupleOptions, DefaultIsTupleOptions, Options>>;
+```
+
+Returns `true` when `TArray` is a fixed-length tuple. By default, arrays with rest elements (e.g., `[1, ...number[]]`) are **not** considered tuples. Pass `{ fixedLengthOnly: false }` to relax this.
+
+```typescript
+import type { IsTuple } from 'type-fest';
+
+type A = IsTuple<[1, 2, 3]>;                                    //=> true
+type B = IsTuple<number[]>;                                      //=> false
+type C = IsTuple<[1, 2, ...number[]]>;                           //=> false
+type D = IsTuple<[1, 2, ...number[]], { fixedLengthOnly: false }>; //=> true
+```
+
+### `IsUnion<T>`
+
+```typescript
+export type IsUnion<T> = InternalIsUnion<T>;
+```
+
+Returns `true` when `T` is a union of two or more types.
+
+```typescript
+import type { IsUnion } from 'type-fest';
+
+type A = IsUnion<string | number>; //=> true
+type B = IsUnion<string>;          //=> false
+type C = IsUnion<never>;           //=> false
+```
+
+### `IsEqual<A, B>`
+
+```typescript
+export type IsEqual<A, B> =
+  [A] extends [B]
+    ? [B] extends [A]
+      ? _IsEqual<A, B>
+      : false
+    : false;
+```
+
+Returns `true` when `A` and `B` are the same type. Uses a conditional trick to detect differences that simple mutual-extends checks miss (e.g., `any` vs `unknown`, readonly arrays).
+
+```typescript
+import type { IsEqual } from 'type-fest';
+
+type A = IsEqual<string, string>;   //=> true
+type B = IsEqual<string, number>;   //=> false
+type C = IsEqual<any, unknown>;     //=> false
+type D = IsEqual<[1, 2], [1, 2]>;  //=> true
+```
+
+### `IsEmptyObject<T>`
+
+```typescript
+export type IsEmptyObject<T> = T extends EmptyObject ? true : false;
+```
+
+Returns `true` when `T` is strictly the empty plain object `{}`. This is stricter than `T extends {}` (which accepts anything except `null` and `undefined`).
+
+```typescript
+import type { IsEmptyObject } from 'type-fest';
+
+type A = IsEmptyObject<{}>;          //=> true
+type B = IsEmptyObject<[]>;          //=> false
+type C = IsEmptyObject<null>;        //=> false
+type D = IsEmptyObject<{ a: 1 }>;   //=> false
+```
+
+### `IsNegative<N>` (numeric)
+
+Documented in the [Numeric Types reference](/reference/numeric-types). Returns `true` when `T` is a negative number or bigint literal.
+
+### `IsFloat<N>`
+
+Documented in the [Numeric Types reference](/reference/numeric-types). Returns `true` when `T` is a floating-point literal.
+
+### `IsInteger<N>`
+
+Documented in the [Numeric Types reference](/reference/numeric-types). Returns `true` when `T` is an integer literal.
+
+---
+
+## Key-level checks
+
+These types inspect the modifiers of individual keys in an object type.
+
+### `IsOptionalKeyOf<T, Key>`
+
+```typescript
+export type IsOptionalKeyOf<Type extends object, Key extends keyof Type> =
+  IsAny<Type | Key> extends true ? never
+    : Key extends keyof Type
+      ? Type extends Record<Key, Type[Key]> ? false : true
+      : false;
+```
+
+Returns `true` when `Key` is marked as optional (`?`) in `Type`.
+
+```typescript
+import type { IsOptionalKeyOf } from 'type-fest';
+
+type User = { name: string; luckyNumber?: number };
+
+type A = IsOptionalKeyOf<User, 'luckyNumber'>; //=> true
+type B = IsOptionalKeyOf<User, 'name'>;        //=> false
+```
+
+### `IsRequiredKeyOf<T, Key>`
+
+```typescript
+export type IsRequiredKeyOf<Type extends object, Key extends keyof Type> =
+  IsAny<Type | Key> extends true ? never
+    : Key extends keyof Type ? Not<IsOptionalKeyOf<Type, Key>> : false;
+```
+
+Returns `true` when `Key` is required (not optional) in `Type`. Logical inverse of `IsOptionalKeyOf`.
+
+```typescript
+import type { IsRequiredKeyOf } from 'type-fest';
+
+type User = { name: string; luckyNumber?: number };
+
+type A = IsRequiredKeyOf<User, 'name'>;        //=> true
+type B = IsRequiredKeyOf<User, 'luckyNumber'>; //=> false
+```
+
+### `IsReadonlyKeyOf<T, Key>`
+
+```typescript
+export type IsReadonlyKeyOf<Type extends object, Key extends keyof Type> =
+  IsAny<Type | Key> extends true ? never
+    : Key extends unknown
+      ? Type extends unknown
+        ? IsEqual<{ [K in Key]: Type[Key] }, { readonly [K in Key]: Type[Key] }>
+        : never
+      : never;
+```
+
+Returns `true` when `Key` is marked `readonly` in `Type`.
+
+```typescript
+import type { IsReadonlyKeyOf } from 'type-fest';
+
+type User = { name: string; readonly id: number };
+
+type A = IsReadonlyKeyOf<User, 'id'>;   //=> true
+type B = IsReadonlyKeyOf<User, 'name'>; //=> false
+```
+
+### `IsWritableKeyOf<T, Key>`
+
+```typescript
+export type IsWritableKeyOf<Type extends object, Key extends keyof Type> =
+  IsAny<Type | Key> extends true ? never
+    : Key extends keyof Type ? Not<IsReadonlyKeyOf<Type, Key>> : false;
+```
+
+Returns `true` when `Key` is writable (not `readonly`) in `Type`. Logical inverse of `IsReadonlyKeyOf`.
+
+```typescript
+import type { IsWritableKeyOf } from 'type-fest';
+
+type User = { name: string; readonly id: number };
+
+type A = IsWritableKeyOf<User, 'name'>; //=> true
+type B = IsWritableKeyOf<User, 'id'>;   //=> false
+```
+
+---
+
+## The If type family
+
+The `If` type and its specialized variants turn boolean type checks into conditional type branches. They read more naturally than inline ternaries when combined with `Is*` predicates.
+
+### `If<Condition, True, False>`
+
+```typescript
+export type If<Type extends boolean, IfBranch, ElseBranch> =
+  IsNever<Type> extends true
+    ? ElseBranch
+    : Type extends true ? IfBranch : ElseBranch;
+```
+
+Resolves to `IfBranch` when `Condition` is `true`, and `ElseBranch` when it is `false`. When `Condition` is `boolean` or `any`, returns `IfBranch | ElseBranch`. When `Condition` is `never`, returns `ElseBranch`.
+
+```typescript
+import type { If, IsAny, IsNever } from 'type-fest';
+
+type A = If<true, 'yes', 'no'>;              //=> 'yes'
+type B = If<false, 'yes', 'no'>;             //=> 'no'
+type C = If<boolean, 'yes', 'no'>;           //=> 'yes' | 'no'
+type D = If<never, 'yes', 'no'>;             //=> 'no'
+
+type E = If<IsAny<unknown>, 'is any', 'not any'>;   //=> 'not any'
+type F = If<IsNever<never>, 'is never', 'not never'>; //=> 'is never'
+```
+
+<Note>
+`If` can make recursive types non-tail-recursive in some cases. When building deep recursive types that process strings or arrays, prefer a direct `extends` conditional over `If` to maintain tail-recursion.
+</Note>
+
+### `IfAny<T, True, False>`
+
+```typescript
+export type IfAny<T, TypeIfAny = true, TypeIfNotAny = false> =
+  IsAny<T> extends true ? TypeIfAny : TypeIfNotAny;
+```
+
+<Warning>
+`IfAny` is deprecated. Use `If<IsAny<T>, True, False>` instead.
+</Warning>
+
+Shorthand for `If<IsAny<T>, TypeIfAny, TypeIfNotAny>`.
+
+```typescript
+import type { IfAny } from 'type-fest';
+
+type A = IfAny<any>;                  //=> true
+type B = IfAny<'not any', 'foo', 'bar'>; //=> 'bar'
+```
+
+### `IfNever<T, True, False>`
+
+```typescript
+export type IfNever<T, TypeIfNever = true, TypeIfNotNever = false> =
+  IsNever<T> extends true ? TypeIfNever : TypeIfNotNever;
+```
+
+<Warning>
+`IfNever` is deprecated. Use `If<IsNever<T>, True, False>` instead.
+</Warning>
+
+Shorthand for `If<IsNever<T>, TypeIfNever, TypeIfNotNever>`.
+
+```typescript
+import type { IfNever } from 'type-fest';
+
+type A = IfNever<never>;                    //=> true
+type B = IfNever<'not never', 'foo', 'bar'>; //=> 'bar'
+```
+
+### `IfNull<T, True, False>`
+
+```typescript
+export type IfNull<T, TypeIfNull = true, TypeIfNotNull = false> =
+  IsNull<T> extends true ? TypeIfNull : TypeIfNotNull;
+```
+
+<Warning>
+`IfNull` is deprecated. Use `If<IsNull<T>, True, False>` instead.
+</Warning>
+
+```typescript
+import type { IfNull } from 'type-fest';
+
+type A = IfNull<null>;                   //=> true
+type B = IfNull<'not null', 'foo', 'bar'>; //=> 'bar'
+```
+
+### `IfUnknown<T, True, False>`
+
+```typescript
+export type IfUnknown<T, TypeIfUnknown = true, TypeIfNotUnknown = false> =
+  IsUnknown<T> extends true ? TypeIfUnknown : TypeIfNotUnknown;
+```
+
+<Warning>
+`IfUnknown` is deprecated. Use `If<IsUnknown<T>, True, False>` instead.
+</Warning>
+
+```typescript
+import type { IfUnknown } from 'type-fest';
+
+type A = IfUnknown<unknown>;                    //=> true
+type B = IfUnknown<'not unknown', 'foo', 'bar'>; //=> 'bar'
+```
+
+### `IfEmptyObject<T, True, False>`
+
+```typescript
+export type IfEmptyObject<
+  T,
+  TypeIfEmptyObject = true,
+  TypeIfNotEmptyObject = false,
+> = IsEmptyObject<T> extends true ? TypeIfEmptyObject : TypeIfNotEmptyObject;
+```
+
+<Warning>
+`IfEmptyObject` is deprecated. Use `If<IsEmptyObject<T>, True, False>` instead.
+</Warning>
+
+```typescript
+import type { IfEmptyObject } from 'type-fest';
+
+type A = IfEmptyObject<{}>;                    //=> true
+type B = IfEmptyObject<{ key: any }, 'foo', 'bar'>; //=> 'bar'
+```

@@ -1,0 +1,500 @@
+---
+title: "Numeric type utilities reference"
+description: "Reference for type-fest's numeric constraint, comparison, arithmetic, and integer range types that extend TypeScript's number type system."
+---
+
+TypeScript's built-in `number` type is a wide primitive that accepts any numeric value — integers, floats, `Infinity`, and `NaN`. type-fest fills the gap with a suite of types that let you express narrow numeric constraints directly in the type system, validate function parameters at call sites, perform type-level arithmetic, and produce union types over integer ranges — all without any runtime overhead.
+
+## Numeric constraint types
+
+These types from `numeric.d.ts` act as branded constraints: pass a generic `T` in and get back either `T` (when the constraint is satisfied) or `never` (when it is not). Use them as parameter types to reject disallowed values at compile time.
+
+### `PositiveInfinity`
+
+```typescript
+export type PositiveInfinity = 1e999;
+```
+
+Matches the hidden `Infinity` type that TypeScript does not expose as a named type. Useful as an explicit sentinel when a function may return or accept an unbounded value.
+
+```typescript
+import type { PositiveInfinity } from 'type-fest';
+
+type Score = number | PositiveInfinity;
+
+declare function setScore(score: Score): void;
+setScore(100);        // ✅
+setScore(Infinity);   // ✅
+```
+
+### `NegativeInfinity`
+
+```typescript
+export type NegativeInfinity = -1e999;
+```
+
+Matches the hidden `-Infinity` type. Pair with `PositiveInfinity` when a range can extend in both directions.
+
+```typescript
+import type { NegativeInfinity, PositiveInfinity } from 'type-fest';
+
+type Bound = NegativeInfinity | PositiveInfinity | number;
+```
+
+### `Finite<N>`
+
+```typescript
+export type Finite<T extends number> = T extends PositiveInfinity | NegativeInfinity ? never : T;
+```
+
+Resolves to `T` when `T` is a finite number, and `never` when it is `PositiveInfinity` or `NegativeInfinity`. Does not detect `NaN`.
+
+```typescript
+import type { Finite } from 'type-fest';
+
+declare function setScore<T extends number>(score: Finite<T>): void;
+
+setScore(100);      // ✅
+setScore(Infinity); // ✗ — Argument of type 'number' is not assignable to parameter of type 'never'
+```
+
+### `Integer<N>`
+
+```typescript
+export type Integer<T> =
+  T extends unknown
+    ? IsInteger<T> extends true ? T : never
+    : never;
+```
+
+Resolves to `T` when `T` is an integer literal. Supports decimal (`1`), octal (`0o10`), binary (`0b10`), and hexadecimal (`0x10`) literals. Float literals resolve to `never`.
+
+```typescript
+import type { Integer } from 'type-fest';
+
+type A = Integer<1>;    //=> 1
+type B = Integer<1.5>;  //=> never
+type C = Integer<0x10>; //=> 16
+
+declare function setYear<T extends number>(year: Integer<T>): void;
+```
+
+### `Float<N>`
+
+```typescript
+export type Float<T> =
+  T extends unknown
+    ? IsFloat<T> extends true ? T : never
+    : never;
+```
+
+Resolves to `T` only when `T` is a non-integer number (i.e., has a fractional component). `Infinity` is excluded.
+
+```typescript
+import type { Float } from 'type-fest';
+
+declare function setPercentage<T extends number>(value: Float<T>): void;
+
+setPercentage(1.5);  // ✅
+setPercentage(1);    // ✗
+```
+
+### `NegativeFloat<N>`
+
+```typescript
+export type NegativeFloat<T extends number> = Negative<Float<T>>;
+```
+
+Equivalent to `Negative<Float<T>>`. Resolves to `T` only when `T` is a negative, non-integer number.
+
+```typescript
+import type { NegativeFloat } from 'type-fest';
+
+type A = NegativeFloat<-1.5>; //=> -1.5
+type B = NegativeFloat<1.5>;  //=> never
+type C = NegativeFloat<-1>;   //=> never
+```
+
+### `Negative<N>`
+
+```typescript
+export type Negative<T extends number | bigint> =
+  T extends Zero ? never : `${T}` extends `-${string}` ? T : never;
+```
+
+Resolves to `T` for any negative `number` or `bigint` literal. Zero resolves to `never`.
+
+```typescript
+import type { Negative } from 'type-fest';
+
+type A = Negative<-5>;  //=> -5
+type B = Negative<5>;   //=> never
+type C = Negative<0>;   //=> never
+type D = Negative<-5n>; //=> -5n
+```
+
+### `NonNegative<N>`
+
+```typescript
+export type NonNegative<T extends number | bigint> =
+  T extends Zero ? T : Negative<T> extends never ? T : never;
+```
+
+Resolves to `T` for zero or any positive `number` or `bigint` literal. Negative values resolve to `never`.
+
+```typescript
+import type { NonNegative } from 'type-fest';
+
+declare function setLength<T extends number>(length: NonNegative<T>): void;
+
+setLength(0);  // ✅
+setLength(10); // ✅
+setLength(-1); // ✗
+```
+
+### `NegativeInteger<N>`
+
+```typescript
+export type NegativeInteger<T extends number> = Negative<Integer<T>>;
+```
+
+Equivalent to `Negative<Integer<T>>`. Accepts only negative integer literals. Use `Negative<T>` directly for `bigint`.
+
+```typescript
+import type { NegativeInteger } from 'type-fest';
+
+type A = NegativeInteger<-5>;  //=> -5
+type B = NegativeInteger<5>;   //=> never
+type C = NegativeInteger<-1.5>; //=> never
+```
+
+### `NonNegativeInteger<N>`
+
+```typescript
+export type NonNegativeInteger<T extends number> = NonNegative<Integer<T>>;
+```
+
+Equivalent to `NonNegative<Integer<T>>`. Accepts only zero or positive integer literals.
+
+```typescript
+import type { NonNegativeInteger } from 'type-fest';
+
+declare function setLength<T extends number>(length: NonNegativeInteger<T>): void;
+
+setLength(0);   // ✅
+setLength(100); // ✅
+setLength(-1);  // ✗
+setLength(1.5); // ✗
+```
+
+### `IsNegative<N>`
+
+```typescript
+export type IsNegative<T extends number | bigint> = T extends Negative<T> ? true : false;
+```
+
+Returns `true` when `T` is a negative number or bigint literal, and `false` otherwise. Useful as a boolean predicate in conditional types.
+
+```typescript
+import type { IsNegative } from 'type-fest';
+
+type A = IsNegative<1>;  //=> false
+type B = IsNegative<-1>; //=> true
+type C = IsNegative<0>;  //=> false
+```
+
+---
+
+## Numeric checks
+
+These types return `true` or `false` — useful for branching in conditional types without collapsing the value to `never`.
+
+### `IsFloat<N>`
+
+```typescript
+export type IsFloat<T> = T extends number
+  ? `${T}` extends `${number}e${infer E extends '-' | '+'}${number}`
+    ? E extends '-' ? true : false
+    : `${T}` extends `${number}.${number}` ? true : false
+  : false;
+```
+
+Returns `true` for float literals like `1.5` or `1e-7`. Returns `false` for integers, `Infinity`, and large scientific notation numbers like `1.23e+21` (which TypeScript represents as an integer).
+
+```typescript
+import type { IsFloat } from 'type-fest';
+
+type A = IsFloat<1.5>;      //=> true
+type B = IsFloat<1e-7>;     //=> true
+type C = IsFloat<1.0>;      //=> false
+type D = IsFloat<1.23e+21>; //=> false
+```
+
+### `IsInteger<N>`
+
+```typescript
+export type IsInteger<T> =
+  T extends bigint
+    ? true
+    : T extends number
+      ? number extends T ? false
+        : T extends PositiveInfinity | NegativeInfinity ? false
+          : Not<IsFloat<T>>
+      : false;
+```
+
+Returns `true` for integer literals including binary, octal, and hex representations. Returns `false` for floats, `Infinity`, and the wide `number` type.
+
+```typescript
+import type { IsInteger } from 'type-fest';
+
+type A = IsInteger<1>;          //=> true
+type B = IsInteger<0b10>;       //=> true
+type C = IsInteger<1.5>;        //=> false
+type D = IsInteger<1e-7>;       //=> false
+```
+
+### `GreaterThan<A, B>`
+
+```typescript
+export type GreaterThan<A extends number, B extends number> = /* ... */
+```
+
+Returns `true` when `A` is strictly greater than `B`. Returns `boolean` when either argument is the non-literal `number` type.
+
+```typescript
+import type { GreaterThan } from 'type-fest';
+
+type A = GreaterThan<1, -5>; //=> true
+type B = GreaterThan<1, 1>;  //=> false
+type C = GreaterThan<1, 5>;  //=> false
+
+// Constrain a parameter to positive numbers only
+declare function setPositive<N extends number>(
+  value: GreaterThan<N, 0> extends true ? N : never
+): void;
+
+setPositive(1);  // ✅
+setPositive(0);  // ✗
+setPositive(-1); // ✗
+```
+
+### `GreaterThanOrEqual<A, B>`
+
+```typescript
+export type GreaterThanOrEqual<A extends number, B extends number> =
+  number extends A | B ? boolean
+    : A extends B ? true : GreaterThan<A, B>;
+```
+
+Returns `true` when `A` is greater than or equal to `B`.
+
+```typescript
+import type { GreaterThanOrEqual } from 'type-fest';
+
+type A = GreaterThanOrEqual<1, -5>; //=> true
+type B = GreaterThanOrEqual<1, 1>;  //=> true
+type C = GreaterThanOrEqual<1, 5>;  //=> false
+
+// Constrain a parameter to non-negative numbers
+declare function setNonNegative<N extends number>(
+  value: GreaterThanOrEqual<N, 0> extends true ? N : never
+): void;
+```
+
+### `LessThan<A, B>`
+
+```typescript
+export type LessThan<A extends number, B extends number> =
+  GreaterThanOrEqual<A, B> extends infer Result
+    ? Result extends true ? false : true
+    : never;
+```
+
+Returns `true` when `A` is strictly less than `B`. Implemented as the logical inverse of `GreaterThanOrEqual`.
+
+```typescript
+import type { LessThan } from 'type-fest';
+
+type A = LessThan<1, -5>; //=> false
+type B = LessThan<1, 1>;  //=> false
+type C = LessThan<1, 5>;  //=> true
+
+declare function setNegative<N extends number>(
+  value: LessThan<N, 0> extends true ? N : never
+): void;
+```
+
+### `LessThanOrEqual<A, B>`
+
+```typescript
+export type LessThanOrEqual<A extends number, B extends number> =
+  GreaterThan<A, B> extends infer Result
+    ? Result extends true ? false : true
+    : never;
+```
+
+Returns `true` when `A` is less than or equal to `B`.
+
+```typescript
+import type { LessThanOrEqual } from 'type-fest';
+
+type A = LessThanOrEqual<1, -5>; //=> false
+type B = LessThanOrEqual<1, 1>;  //=> true
+type C = LessThanOrEqual<1, 5>;  //=> true
+
+declare function setNonPositive<N extends number>(
+  value: LessThanOrEqual<N, 0> extends true ? N : never
+): void;
+```
+
+---
+
+## Numeric arithmetic
+
+Type-level arithmetic operates on literal number types. All arithmetic types are limited to the range `-999` to `999` unless otherwise noted.
+
+<Warning>
+`Sum` and `Subtract` support values in the range `-999` to `999` only. Passing values outside this range produces incorrect or `never` results.
+</Warning>
+
+### `Sum<A, B>`
+
+```typescript
+export type Sum<A extends number, B extends number> = /* ... */
+```
+
+Returns the sum of two numeric literals. Handles `PositiveInfinity`, `NegativeInfinity`, and opposite-sign infinities (which sum to `number`).
+
+```typescript
+import type { Sum, PositiveInfinity, NegativeInfinity } from 'type-fest';
+
+type A = Sum<111, 222>;                          //=> 333
+type B = Sum<-111, 222>;                         //=> 111
+type C = Sum<111, -222>;                         //=> -111
+type D = Sum<PositiveInfinity, -9999>;           //=> PositiveInfinity
+type E = Sum<PositiveInfinity, NegativeInfinity>; //=> number
+```
+
+### `Subtract<A, B>`
+
+```typescript
+export type Subtract<A extends number, B extends number> = /* ... */
+```
+
+Returns the difference `A - B` for numeric literals.
+
+```typescript
+import type { Subtract, PositiveInfinity } from 'type-fest';
+
+type A = Subtract<333, 222>;                    //=> 111
+type B = Subtract<111, -222>;                   //=> 333
+type C = Subtract<-111, 222>;                   //=> -333
+type D = Subtract<18, 96>;                      //=> -78
+type E = Subtract<PositiveInfinity, 9999>;      //=> PositiveInfinity
+type F = Subtract<PositiveInfinity, PositiveInfinity>; //=> number
+```
+
+### `Absolute<N>`
+
+```typescript
+export type Absolute<N extends number | bigint> =
+  N extends bigint
+    ? `${N}` extends `-${infer Magnitude extends bigint}` ? Magnitude : N
+    : `${N}` extends `-${infer Magnitude}` ? StringToNumber<Magnitude> : N;
+```
+
+Returns the absolute value of a numeric or bigint literal. Returns the same wide type (`number` or `bigint`) when given a non-literal.
+
+```typescript
+import type { Absolute } from 'type-fest';
+
+type A = Absolute<-1>;      //=> 1
+type B = Absolute<1>;       //=> 1
+type C = Absolute<0>;       //=> 0
+type D = Absolute<-1.025>;  //=> 1.025
+type E = Absolute<-9999n>;  //=> 9999n
+type F = Absolute<number>;  //=> number
+```
+
+---
+
+## Integer ranges
+
+`IntRange` and `IntClosedRange` generate union types from contiguous integer sequences. They are ideal for modeling constrained numeric domains — HTTP status codes, font sizes, port numbers, or any fixed-cardinality integer set.
+
+<Note>
+`Start` and `End` must be non-negative and less than `1000` (or `999` for `IntClosedRange`).
+</Note>
+
+### `IntRange<Start, End, Step?>`
+
+```typescript
+export type IntRange<Start extends number, End extends number, Step extends number = 1> =
+  PrivateIntRange<Start, End, Step>;
+```
+
+Generates a union of integers from `Start` (inclusive) to `End` (**exclusive**), stepping by `Step` (default `1`).
+
+```typescript
+import type { IntRange } from 'type-fest';
+
+type Age      = IntRange<0, 20>;       //=> 0 | 1 | ... | 19
+type FontSize = IntRange<10, 20>;      //=> 10 | 11 | ... | 19
+type Even     = IntRange<0, 11, 2>;    //=> 0 | 2 | 4 | 6 | 8 | 10
+type Hundreds = IntRange<100, 901, 100>; //=> 100 | 200 | ... | 900
+```
+
+### `IntClosedRange<Start, End, Step?>`
+
+```typescript
+export type IntClosedRange<Start extends number, End extends number, Skip extends number = 1> =
+  IntRange<Start, Sum<End, 1>, Skip>;
+```
+
+Like `IntRange` but **includes** the `End` value (closed interval `[Start, End]`).
+
+```typescript
+import type { IntClosedRange } from 'type-fest';
+
+type Age      = IntClosedRange<0, 20>;      //=> 0 | 1 | ... | 20
+type FontSize = IntClosedRange<10, 20>;     //=> 10 | 11 | ... | 20
+type Even     = IntClosedRange<0, 10, 2>;   //=> 0 | 2 | 4 | 6 | 8 | 10
+```
+
+### Practical patterns
+
+**HTTP status codes** — constrain a response handler to only valid 2xx codes:
+
+```typescript
+import type { IntRange } from 'type-fest';
+
+type OkStatus = IntRange<200, 300>;
+//=> 200 | 201 | ... | 299
+
+declare function handleSuccess(status: OkStatus, body: unknown): void;
+handleSuccess(200, data); // ✅
+handleSuccess(404, data); // ✗
+```
+
+**Port numbers** — enforce valid user-space port numbers:
+
+```typescript
+import type { IntRange } from 'type-fest';
+
+type UserPort = IntRange<1024, 65536>;
+
+declare function listen(port: UserPort): void;
+```
+
+**Enum-like patterns** — model a closed set of allowed values:
+
+```typescript
+import type { IntClosedRange } from 'type-fest';
+
+type DiceRoll = IntClosedRange<1, 6>; //=> 1 | 2 | 3 | 4 | 5 | 6
+
+function roll(): DiceRoll {
+  return (Math.floor(Math.random() * 6) + 1) as DiceRoll;
+}
+```

@@ -1,0 +1,360 @@
+---
+title: "Basic types reference"
+description: "Core primitive, class, typed array, and utility base types from type-fest for building precise and safe TypeScript type signatures throughout your project."
+---
+
+type-fest's basic types form the foundation for most of the library. They replace loose built-ins like `{}` or `object` with precise alternatives that reflect real runtime behaviour, covering primitives, class shapes, typed arrays, character sets, and safe unknown-value containers.
+
+## Primitive
+
+`Primitive` is a union of every JavaScript primitive value type. Use it to constrain parameters or variables that should accept any scalar value but not objects or functions.
+
+```typescript
+import type { Primitive } from 'type-fest';
+
+type Primitive =
+  | null
+  | undefined
+  | string
+  | number
+  | boolean
+  | symbol
+  | bigint;
+```
+
+**Example**
+
+```typescript
+import type { Primitive } from 'type-fest';
+
+function isPrimitive(value: unknown): value is Primitive {
+  return value === null || typeof value !== 'object' && typeof value !== 'function';
+}
+
+isPrimitive(42);        //=> true
+isPrimitive('hello');   //=> true
+isPrimitive({});        //=> false
+```
+
+---
+
+## Class types
+
+These four types model the various ways TypeScript describes class constructors, including abstract classes.
+
+| Type | Signature | Description |
+|---|---|---|
+| `Class<T, Arguments>` | `{ prototype: Pick<T, keyof T>; new(...arguments_: Arguments): T }` | Matches a concrete class (has `prototype` + `new`) |
+| `Constructor<T, Arguments>` | `new(...arguments_: Arguments) => T` | Matches any `new`-able constructor |
+| `AbstractClass<T, Arguments>` | `interface … extends AbstractConstructor` | Matches an `abstract class` (has `prototype`) |
+| `AbstractConstructor<T, Arguments>` | `abstract new(...arguments_: Arguments) => T` | Matches an abstract constructor signature |
+
+```typescript
+import type { Class, Constructor, AbstractClass, AbstractConstructor } from 'type-fest';
+
+// Accept any concrete class whose instances are EventTarget
+function registerHandlers(klass: Class<EventTarget>): void {
+  const instance = new klass();
+  instance.addEventListener('click', () => {});
+}
+
+// Accept both concrete and abstract constructors for DI containers
+function resolve<T>(token: AbstractConstructor<T>): T { /* … */ }
+```
+
+<Tip>
+  Use `AbstractClass` / `AbstractConstructor` when writing mixins or dependency-injection utilities that need to work with abstract base classes as well as concrete ones.
+</Tip>
+
+---
+
+## TypedArray
+
+Matches any of the eleven JavaScript typed array types. Useful for functions that operate on raw binary buffers regardless of their element type.
+
+```typescript
+import type { TypedArray } from 'type-fest';
+
+type TypedArray =
+  | Int8Array
+  | Uint8Array
+  | Uint8ClampedArray
+  | Int16Array
+  | Uint16Array
+  | Int32Array
+  | Uint32Array
+  | Float32Array
+  | Float64Array
+  | BigInt64Array
+  | BigUint64Array;
+```
+
+**Example**
+
+```typescript
+import type { TypedArray } from 'type-fest';
+
+function byteLength(buffer: TypedArray): number {
+  return buffer.byteLength;
+}
+
+byteLength(new Uint8Array(4));   //=> 4
+byteLength(new Float64Array(2)); //=> 16
+```
+
+---
+
+## ObservableLike
+
+Matches any value that conforms to the [TC39 Observable proposal](https://github.com/tc39/proposal-observable). This type is exported from the `type-fest/globals` sub-import.
+
+```typescript
+import type { ObservableLike } from 'type-fest/globals';
+
+type ObservableLike<ValueType = unknown> = {
+  subscribe(observer?: Partial<Observer<ValueType>>): Unsubscribable;
+  [Symbol.observable](): ObservableLike<ValueType>;
+};
+```
+
+**Example**
+
+```typescript
+import type { ObservableLike } from 'type-fest/globals';
+
+function fromObservable<T>(source: ObservableLike<T>): Promise<T[]> {
+  return new Promise((resolve, reject) => {
+    const values: T[] = [];
+    source.subscribe({
+      next: value => values.push(value),
+      error: reject,
+      complete: () => resolve(values),
+    });
+  });
+}
+```
+
+<Note>
+  `ObservableLike` only requires the `observer`-argument form of `subscribe`. Some implementations (e.g. xstream) do not implement the three-callback overload, so that form is intentionally excluded.
+</Note>
+
+---
+
+## Character types
+
+Fine-grained string literal unions that represent single characters. Useful for building template-literal types and string-parsing utilities.
+
+| Type | Members | Description |
+|---|---|---|
+| `UppercaseLetter` | `'A' \| 'B' \| … \| 'Z'` | Any single uppercase Latin letter |
+| `LowercaseLetter` | `'a' \| 'b' \| … \| 'z'` | Any single lowercase Latin letter |
+| `DigitCharacter` | `'0' \| '1' \| … \| '9'` | Any single digit as a string |
+| `Alphanumeric` | `LowercaseLetter \| UppercaseLetter \| DigitCharacter` | Any letter or digit |
+
+```typescript
+import type { Alphanumeric, DigitCharacter, UppercaseLetter, LowercaseLetter } from 'type-fest';
+
+// Validate that a CSS identifier starts with a letter
+type StartsWithLetter<S extends string> =
+  S extends `${UppercaseLetter | LowercaseLetter}${string}` ? true : false;
+
+type A = StartsWithLetter<'Button'>; //=> true
+type B = StartsWithLetter<'1px'>;    //=> false
+
+// Digit-only string guard
+const digit: DigitCharacter = '7'; // valid
+// @ts-expect-error
+const bad: DigitCharacter = 7;     // invalid — must be a string
+```
+
+---
+
+## Unknown-value containers
+
+These four types are safer alternatives to `{}`, `any[]`, `Map<any, any>`, and `Set<any>`. They use `unknown` for values so TypeScript forces you to narrow before use, while still being assignable from any concrete specialisation.
+
+<Warning>
+  Avoid `{}` as a "catch-all object" type — in TypeScript, `{}` matches anything except `null` and `undefined`, including numbers and strings. Use `UnknownRecord` instead when you mean "an object with unknown keys and values".
+</Warning>
+
+### UnknownRecord
+
+```typescript
+import type { UnknownRecord } from 'type-fest';
+
+type UnknownRecord = Record<PropertyKey, unknown>;
+```
+
+```typescript
+import type { UnknownRecord } from 'type-fest';
+
+function toJson(object: UnknownRecord): string {
+  return JSON.stringify(object);
+}
+
+function isObject(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null;
+}
+```
+
+### UnknownArray
+
+```typescript
+import type { UnknownArray } from 'type-fest';
+
+type UnknownArray = readonly unknown[];
+```
+
+```typescript
+import type { UnknownArray } from 'type-fest';
+
+type IsArray<T> = T extends UnknownArray ? true : false;
+
+type A = IsArray<['foo']>;           //=> true
+type B = IsArray<readonly number[]>; //=> true
+type C = IsArray<string>;            //=> false
+```
+
+### UnknownMap
+
+```typescript
+import type { UnknownMap } from 'type-fest';
+
+type UnknownMap = ReadonlyMap<unknown, unknown>;
+```
+
+```typescript
+import type { UnknownMap } from 'type-fest';
+
+type IsMap<T> = T extends UnknownMap ? true : false;
+
+type A = IsMap<Map<string, number>>;         //=> true
+type B = IsMap<ReadonlyMap<number, string>>; //=> true
+type C = IsMap<string>;                      //=> false
+```
+
+### UnknownSet
+
+```typescript
+import type { UnknownSet } from 'type-fest';
+
+type UnknownSet = ReadonlySet<unknown>;
+```
+
+```typescript
+import type { UnknownSet } from 'type-fest';
+
+type IsSet<T> = T extends UnknownSet ? true : false;
+
+type A = IsSet<Set<string>>;          //=> true
+type B = IsSet<ReadonlySet<number>>;  //=> true
+type C = IsSet<string>;               //=> false
+```
+
+---
+
+## EmptyObject and NonEmptyObject
+
+### EmptyObject
+
+Represents a strictly empty plain object — only `{}` itself is assignable, not arrays, numbers, or objects with properties.
+
+```typescript
+import type { EmptyObject } from 'type-fest';
+
+// Internal definition uses a unique symbol to block all assignments
+// except the empty object literal.
+type EmptyObject = {[emptyObjectSymbol]?: never};
+```
+
+```typescript
+import type { EmptyObject } from 'type-fest';
+
+const ok: EmptyObject = {};     // Pass
+
+// @ts-expect-error
+const bad1: EmptyObject = [];   // Fail — arrays are not empty objects
+// @ts-expect-error
+const bad2: EmptyObject = 42;   // Fail — numbers are not objects
+// @ts-expect-error
+const bad3: EmptyObject = {a: 1}; // Fail — has a property
+```
+
+<Note>
+  `Record<string, never>` and `Record<keyof any, never>` do **not** correctly represent an empty object. Use `EmptyObject` instead.
+</Note>
+
+### NonEmptyObject
+
+Represents an object type that must have at least one non-optional key. Useful for partial update payloads that must change something.
+
+```typescript
+import type { NonEmptyObject } from 'type-fest';
+
+type NonEmptyObject<T extends object> =
+  HasRequiredKeys<T> extends true ? T : RequireAtLeastOne<T, keyof T>;
+```
+
+```typescript
+import type { NonEmptyObject } from 'type-fest';
+
+type User = { name: string; surname: string; id: number };
+
+type UpdateRequest<Entity extends object> = NonEmptyObject<Partial<Entity>>;
+
+const update1: UpdateRequest<User> = { name: 'Alice' }; // OK
+
+// @ts-expect-error — must provide at least one field
+const update2: UpdateRequest<User> = {};
+```
+
+---
+
+## NonEmptyString and NonEmptyTuple
+
+### NonEmptyString
+
+A generic guard that evaluates to `never` when instantiated with an empty string (or a type that includes `''`), blocking empty-string arguments at compile time.
+
+```typescript
+import type { NonEmptyString } from 'type-fest';
+
+type NonEmptyString<T extends string> = '' extends T ? never : T;
+```
+
+```typescript
+import type { NonEmptyString } from 'type-fest';
+
+declare function slugify<T extends string>(input: NonEmptyString<T>): string;
+
+slugify('hello-world'); // OK
+
+// @ts-expect-error
+slugify(''); // Error: Argument of type '""' is not assignable to parameter of type 'never'
+
+declare const maybeEmpty: string;
+// @ts-expect-error
+slugify(maybeEmpty); // Error: 'string' may include ''
+```
+
+### NonEmptyTuple
+
+A tuple type that requires at least one element. The element type defaults to `unknown`.
+
+```typescript
+import type { NonEmptyTuple } from 'type-fest';
+
+type NonEmptyTuple<T = unknown> = readonly [T, ...T[]];
+```
+
+```typescript
+import type { NonEmptyTuple } from 'type-fest';
+
+const sum = (...numbers: NonEmptyTuple<number>): number =>
+  numbers.reduce((total, value) => total + value, 0);
+
+sum(1, 2, 3); // OK
+
+// @ts-expect-error
+sum(); // Error: Expected at least 1 arguments, but got 0
+```

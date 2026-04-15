@@ -1,0 +1,292 @@
+---
+title: "TypeScript built-in utility types and type-fest patterns"
+description: "A practical guide to TypeScript's built-in utility types and how to combine them with type-fest for deep transformations and advanced patterns."
+---
+
+TypeScript ships with a concise set of built-in utility types that handle the most common shallow transformations — making properties optional, picking keys, constructing records. type-fest builds on top of them, adding the deep variants, stricter alternatives, and specialised helpers that the standard library omits. This page covers each built-in type, explains where it falls short, and shows when to reach for type-fest instead.
+
+## Built-in TypeScript utility types
+
+The following utility types are available in every TypeScript project without any imports. They are sufficient for many everyday tasks; knowing them well means you only pull in type-fest when you genuinely need it.
+
+<AccordionGroup>
+  <Accordion title="Partial&lt;T&gt;">
+    Makes all properties of `T` optional (one level deep only).
+
+    ```typescript
+    interface NodeConfig {
+      appName: string;
+      port: number;
+    }
+
+    function configure(options: Partial<NodeConfig>) {
+      // Both appName and port are now optional
+    }
+
+    configure({ port: 8080 }); // OK
+    configure({});              // OK
+    ```
+
+    <Note>
+      For deeply nested objects, use `PartialDeep` from type-fest instead. `Partial<T>` only touches the top level.
+    </Note>
+  </Accordion>
+
+  <Accordion title="Required&lt;T&gt;">
+    The inverse of `Partial` — makes all optional properties required.
+
+    ```typescript
+    interface Options {
+      timeout?: number;
+      retries?: number;
+    }
+
+    type StrictOptions = Required<Options>;
+    //=> {timeout: number; retries: number}
+    ```
+  </Accordion>
+
+  <Accordion title="Readonly&lt;T&gt;">
+    Marks all properties as `readonly`, preventing reassignment (one level deep).
+
+    ```typescript
+    interface Config {
+      host: string;
+      port: number;
+    }
+
+    const config: Readonly<Config> = { host: 'localhost', port: 3000 };
+
+    // config.port = 4000; // Error: cannot assign to read-only property
+    ```
+
+    <Note>
+      For immutability that recurses into nested objects, use `ReadonlyDeep` from type-fest.
+    </Note>
+  </Accordion>
+
+  <Accordion title="Pick&lt;T, K&gt;">
+    Constructs a type with only the keys `K` from `T`.
+
+    ```typescript
+    interface Article {
+      title: string;
+      thumbnail: string;
+      content: string;
+      publishedAt: Date;
+    }
+
+    type ArticlePreview = Pick<Article, 'title' | 'thumbnail'>;
+    //=> {title: string; thumbnail: string}
+    ```
+  </Accordion>
+
+  <Accordion title="Omit&lt;T, K&gt;">
+    Constructs a type by removing the keys `K` from `T`.
+
+    ```typescript
+    interface User {
+      id: number;
+      name: string;
+      passwordHash: string;
+    }
+
+    type PublicUser = Omit<User, 'passwordHash'>;
+    //=> {id: number; name: string}
+    ```
+
+    <Tip>
+      `Omit` accepts any string as `K`, including keys that don't exist on `T`. Use `Except` from type-fest for a stricter version that enforces `K extends keyof T`.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="Record&lt;K, T&gt;">
+    Constructs an object type with keys of type `K` and values of type `T`. More explicit than an index signature.
+
+    ```typescript
+    type MemberRole = 'admin' | 'editor' | 'viewer';
+
+    type Permissions = Record<MemberRole, boolean>;
+    //=> {admin: boolean; editor: boolean; viewer: boolean}
+
+    const permissions: Permissions = {
+      admin: true,
+      editor: true,
+      viewer: false,
+    };
+    ```
+  </Accordion>
+
+  <Accordion title="Exclude&lt;T, U&gt;">
+    From a union `T`, removes all members that are assignable to `U`.
+
+    ```typescript
+    type Status = 'pending' | 'running' | 'done' | 'error';
+
+    type ActiveStatus = Exclude<Status, 'done' | 'error'>;
+    //=> 'pending' | 'running'
+    ```
+
+    <Tip>
+      type-fest provides `ExcludeStrict`, which ensures every member of `U` actually exists in `T`, catching typos at compile time.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="Extract&lt;T, U&gt;">
+    From a union `T`, keeps only the members that are assignable to `U`.
+
+    ```typescript
+    type Input = string | number | boolean | null;
+
+    type Primitive = Extract<Input, string | number>;
+    //=> string | number
+    ```
+  </Accordion>
+
+  <Accordion title="NonNullable&lt;T&gt;">
+    Removes `null` and `undefined` from type `T`.
+
+    ```typescript
+    type MaybeString = string | null | undefined;
+
+    type DefiniteString = NonNullable<MaybeString>;
+    //=> string
+    ```
+
+    <Note>
+      For removing `null` and `undefined` recursively from nested objects, use `NonNullableDeep` from type-fest.
+    </Note>
+  </Accordion>
+
+  <Accordion title="Parameters&lt;T&gt;">
+    Extracts the parameter types of a function type as a tuple.
+
+    ```typescript
+    function createUser(name: string, age: number, admin: boolean): void {}
+
+    type CreateUserParams = Parameters<typeof createUser>;
+    //=> [name: string, age: number, admin: boolean]
+
+    // Useful for forwarding arguments without repeating the signature:
+    function wrapCreateUser(...args: Parameters<typeof createUser>) {
+      console.log('Creating user...');
+      return createUser(...args);
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="ReturnType&lt;T&gt;">
+    Extracts the return type of a function type.
+
+    ```typescript
+    function fetchUser(id: number) {
+      return { id, name: 'Alice', role: 'admin' as const };
+    }
+
+    type User = ReturnType<typeof fetchUser>;
+    //=> {id: number; name: string; role: 'admin'}
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## When to use type-fest vs built-ins
+
+<Tip>
+  Start with TypeScript's built-ins. Reach for type-fest when you need depth, strictness, or functionality that the standard library doesn't provide.
+</Tip>
+
+| Need | Built-in | type-fest alternative |
+|---|---|---|
+| Make top-level keys optional | `Partial<T>` | `PartialDeep<T>` for nested objects |
+| Remove keys from a type | `Omit<T, K>` | `Except<T, K>` — enforces `K` exists on `T` |
+| Make type immutable | `Readonly<T>` | `ReadonlyDeep<T>` for nested objects |
+| Merge two object types | `T & U` | `Merge<T, U>` — avoids `never` on conflicts |
+| Remove union members | `Exclude<T, U>` | `ExcludeStrict<T, U>` — validates `U` is in `T` |
+| Remove null/undefined | `NonNullable<T>` | `NonNullableDeep<T>` for nested structures |
+| Flatten type for IDE | _(none)_ | `Simplify<T>` |
+| Nominal typing | _(none)_ | `Tagged<T, Tag>` |
+| Literal union with autocomplete | _(broken)_ | `LiteralUnion<Literals, Base>` |
+| Deeply optional arrays/sets/maps | _(none)_ | `PartialDeep<T, {recurseIntoArrays: true}>` |
+
+## Common patterns
+
+### Deep transformations
+
+TypeScript's built-in transformation types (`Partial`, `Readonly`, `Required`) operate on the first level of an object only. type-fest provides deep equivalents for all of them.
+
+```typescript
+import type { PartialDeep, ReadonlyDeep, RequiredDeep } from 'type-fest';
+
+type AppConfig = {
+  server: {
+    host: string;
+    port: number;
+    tls: {
+      enabled: boolean;
+      certPath: string;
+    };
+  };
+  database: {
+    url: string;
+    poolSize: number;
+  };
+};
+
+// Every property at every depth becomes optional:
+type PartialConfig = PartialDeep<AppConfig>;
+
+// Every property at every depth becomes readonly:
+type FrozenConfig = ReadonlyDeep<AppConfig>;
+
+// Every optional property at every depth becomes required:
+type FullConfig = RequiredDeep<AppConfig>;
+```
+
+### Nominal typing
+
+TypeScript uses structural typing: two types that have the same shape are interchangeable even if they represent different concepts. `Tagged` adds an invisible brand to a type that prevents accidental cross-assignment, without changing the runtime representation.
+
+```typescript
+import type { Tagged } from 'type-fest';
+
+type UserId = Tagged<string, 'UserId'>;
+type OrderId = Tagged<string, 'OrderId'>;
+
+function getUser(id: UserId): void { /* ... */ }
+
+const userId = '123' as UserId;
+const orderId = '456' as OrderId;
+
+getUser(userId);  // OK
+// getUser(orderId); // Error: OrderId is not assignable to UserId
+// getUser('123');   // Error: plain string is not assignable to UserId
+```
+
+<Note>
+  The cast `as UserId` is the only place in your codebase where you cross the brand boundary. All downstream code is fully type-safe without additional casts.
+</Note>
+
+### JSON types
+
+When working with JSON APIs, serialisation, or storage, type-fest provides a complete set of JSON-specific types that describe values that are safe to pass through `JSON.stringify` and `JSON.parse`.
+
+```typescript
+import type { JsonValue, JsonObject, Jsonify } from 'type-fest';
+
+// JsonValue matches anything that survives JSON round-trip:
+function parseResponse(raw: string): JsonValue {
+  return JSON.parse(raw);
+}
+
+// Jsonify strips non-serialisable properties from a type
+// (Date → string, undefined properties removed, etc.):
+type ApiUser = {
+  id: number;
+  name: string;
+  createdAt: Date;      // Becomes string after JSON serialisation
+  password: undefined;  // Removed after JSON serialisation
+};
+
+type SerializedUser = Jsonify<ApiUser>;
+//=> {id: number; name: string; createdAt: string}
+```

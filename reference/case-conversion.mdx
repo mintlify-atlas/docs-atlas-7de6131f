@@ -1,0 +1,413 @@
+---
+title: "String case conversion utility types: full reference"
+description: "Reference for type-fest's case conversion types: camelCase, kebab-case, PascalCase, snake_case, SCREAMING_SNAKE_CASE, and custom-delimiter object variants."
+---
+
+Working across API boundaries almost always means dealing with inconsistent naming conventions: REST APIs commonly return `snake_case` keys, GraphQL schemas lean on `camelCase`, CSS properties use `kebab-case`, and database columns may be `SCREAMING_SNAKE_CASE`. type-fest provides a family of type-level case conversion utilities that let you express those transformations entirely in the type system—no runtime mapping required—so your TypeScript types stay accurate at every layer of your application.
+
+Each case style ships in three flavours: a string-only type, a shallow object type (top-level properties only), and a deep object type (recursively converts all nested properties and array elements).
+
+---
+
+## camelCase
+
+### `CamelCase<S, Options?>`
+
+Convert a string literal to `camelCase`.
+
+```typescript
+import type { CamelCase } from 'type-fest';
+
+type A = CamelCase<'foo-bar'>;
+//=> 'fooBar'
+
+type B = CamelCase<'foo_bar_baz'>;
+//=> 'fooBarBaz'
+
+type C = CamelCase<'FOO_BAR'>;
+//=> 'fooBar'
+
+// Preserve consecutive uppercase letters
+type D = CamelCase<'foo-BAR-baz', { preserveConsecutiveUppercase: true }>;
+//=> 'fooBARBaz'
+```
+
+**Signature**
+
+```typescript
+export type CamelCase<Type, Options extends CamelCaseOptions = {}> = ...
+```
+
+---
+
+### `CamelCasedProperties<T, Options?>`
+
+Convert top-level object properties to `camelCase`. Nested objects and arrays are left as-is.
+
+```typescript
+import type { CamelCasedProperties } from 'type-fest';
+
+type User = {
+  UserId: number;
+  UserName: string;
+};
+
+type CamelUser = CamelCasedProperties<User>;
+//=> { userId: number; userName: string }
+```
+
+---
+
+### `CamelCasedPropertiesDeep<T, Options?>`
+
+Recursively convert all object property keys—including those in nested objects and array elements—to `camelCase`.
+
+```typescript
+import type { CamelCasedPropertiesDeep } from 'type-fest';
+
+type UserWithFriends = {
+  UserInfo: { UserId: number; UserName: string };
+  UserFriends: Array<{ UserId: number; UserName: string }>;
+};
+
+type Result = CamelCasedPropertiesDeep<UserWithFriends>;
+// {
+//   userInfo: { userId: number; userName: string };
+//   userFriends: Array<{ userId: number; userName: string }>;
+// }
+```
+
+---
+
+## kebab-case
+
+### `KebabCase<S, Options?>`
+
+Convert a string literal to `kebab-case`.
+
+```typescript
+import type { KebabCase } from 'type-fest';
+
+type A = KebabCase<'fooBar'>;
+//=> 'foo-bar'
+
+type B = KebabCase<'fooBarBaz'>;
+//=> 'foo-bar-baz'
+
+// Useful for CSS custom properties or CLI flags
+type C = KebabCase<'borderTopColor'>;
+//=> 'border-top-color'
+```
+
+**Signature**
+
+```typescript
+export type KebabCase<
+  Value,
+  Options extends WordsOptions = {},
+> = DelimiterCase<Value, '-', ...>
+```
+
+---
+
+### `KebabCasedProperties<T, Options?>`
+
+Convert top-level object properties to `kebab-case`.
+
+```typescript
+import type { KebabCasedProperties } from 'type-fest';
+
+type CliOptions = {
+  dryRun: boolean;
+  includeFile: string;
+  foo: number;
+};
+
+type KebabOptions = KebabCasedProperties<CliOptions>;
+// { 'dry-run': boolean; 'include-file': string; foo: number }
+```
+
+---
+
+### `KebabCasedPropertiesDeep<T, Options?>`
+
+Recursively convert all object property keys to `kebab-case`.
+
+```typescript
+import type { KebabCasedPropertiesDeep } from 'type-fest';
+
+type Result = KebabCasedPropertiesDeep<{
+  userInfo: { userId: number; userName: string };
+  userFriends: Array<{ userId: number }>;
+}>;
+// {
+//   'user-info': { 'user-id': number; 'user-name': string };
+//   'user-friends': Array<{ 'user-id': number }>;
+// }
+```
+
+---
+
+## PascalCase
+
+### `PascalCase<S, Options?>`
+
+Convert a string literal to `PascalCase` (upper camel case).
+
+```typescript
+import type { PascalCase } from 'type-fest';
+
+type A = PascalCase<'foo-bar'>;
+//=> 'FooBar'
+
+type B = PascalCase<'foo_bar_baz'>;
+//=> 'FooBarBaz'
+
+type C = PascalCase<'FOO_BAR'>;
+//=> 'FooBar'
+```
+
+**Signature**
+
+```typescript
+export type PascalCase<Value, Options extends CamelCaseOptions = {}> =
+  Capitalize<CamelCase<Value, Options>>
+```
+
+`PascalCase` is implemented as a capitalised `CamelCase`, so it accepts the same `CamelCaseOptions` including `preserveConsecutiveUppercase`.
+
+---
+
+### `PascalCasedProperties<T, Options?>`
+
+Convert top-level object properties to `PascalCase`.
+
+```typescript
+import type { PascalCasedProperties } from 'type-fest';
+
+type User = { userId: number; userName: string };
+
+type PascalUser = PascalCasedProperties<User>;
+//=> { UserId: number; UserName: string }
+```
+
+---
+
+### `PascalCasedPropertiesDeep<T, Options?>`
+
+Recursively convert all object property keys to `PascalCase`.
+
+```typescript
+import type { PascalCasedPropertiesDeep } from 'type-fest';
+
+type Result = PascalCasedPropertiesDeep<{
+  userInfo: { userId: number };
+  userFriends: Array<{ userName: string }>;
+}>;
+// {
+//   UserInfo: { UserId: number };
+//   UserFriends: Array<{ UserName: string }>;
+// }
+```
+
+---
+
+## snake_case
+
+### `SnakeCase<S, Options?>`
+
+Convert a string literal to `snake_case`.
+
+```typescript
+import type { SnakeCase } from 'type-fest';
+
+type A = SnakeCase<'fooBar'>;
+//=> 'foo_bar'
+
+type B = SnakeCase<'fullFamilyName'>;
+//=> 'full_family_name'
+
+// Map column names for SQL queries
+type Column = SnakeCase<'createdAt'>;
+//=> 'created_at'
+```
+
+**Signature**
+
+```typescript
+export type SnakeCase<
+  Value,
+  Options extends WordsOptions = {},
+> = DelimiterCase<Value, '_', ...>
+```
+
+---
+
+### `SnakeCasedProperties<T, Options?>`
+
+Convert top-level object properties to `snake_case`.
+
+```typescript
+import type { SnakeCasedProperties } from 'type-fest';
+
+type Model = { isHappy: boolean; fullFamilyName: string };
+
+type DbRow = SnakeCasedProperties<Model>;
+//=> { is_happy: boolean; full_family_name: string }
+```
+
+---
+
+### `SnakeCasedPropertiesDeep<T, Options?>`
+
+Recursively convert all object property keys to `snake_case`.
+
+```typescript
+import type { SnakeCasedPropertiesDeep } from 'type-fest';
+
+type Result = SnakeCasedPropertiesDeep<{
+  userInfo: { userId: number; userName: string };
+  userFriends: Array<{ userId: number }>;
+}>;
+// {
+//   user_info: { user_id: number; user_name: string };
+//   user_friends: Array<{ user_id: number }>;
+// }
+```
+
+---
+
+## SCREAMING_SNAKE_CASE
+
+### `ScreamingSnakeCase<S, Options?>`
+
+Convert a string literal to `SCREAMING_SNAKE_CASE` (uppercase `snake_case`). Commonly used for environment variable names and constants.
+
+```typescript
+import type { ScreamingSnakeCase } from 'type-fest';
+
+type A = ScreamingSnakeCase<'fooBar'>;
+//=> 'FOO_BAR'
+
+type B = ScreamingSnakeCase<'maxRetryCount'>;
+//=> 'MAX_RETRY_COUNT'
+
+type C = ScreamingSnakeCase<'p2pNetwork', { splitOnNumbers: false }>;
+//=> 'P2P_NETWORK'
+```
+
+**Signature**
+
+```typescript
+export type ScreamingSnakeCase<
+  Value,
+  Options extends WordsOptions = {},
+> = Uppercase<SnakeCase<Value, ...>>
+```
+
+<Note>
+`ScreamingSnakeCase` is implemented as `Uppercase<SnakeCase<...>>`. Only a string type is provided; there is no object-properties variant.
+</Note>
+
+---
+
+## Custom delimiter
+
+### `DelimiterCase<S, Delimiter, Options?>`
+
+Convert a string literal to any delimiter-separated casing by supplying your own delimiter character.
+
+```typescript
+import type { DelimiterCase } from 'type-fest';
+
+type A = DelimiterCase<'fooBar', '#'>;
+//=> 'foo#bar'
+
+type B = DelimiterCase<'foo_bar_baz', '.'>;
+//=> 'foo.bar.baz'
+```
+
+**Signature**
+
+```typescript
+export type DelimiterCase<
+  Value,
+  Delimiter extends string,
+  Options extends WordsOptions = {},
+> = ...
+```
+
+`KebabCase` and `SnakeCase` are aliases of `DelimiterCase` with `'-'` and `'_'` respectively hardcoded as the delimiter.
+
+---
+
+### `DelimiterCasedProperties<T, Delimiter, Options?>`
+
+Convert top-level object properties to a custom-delimited case.
+
+```typescript
+import type { DelimiterCasedProperties } from 'type-fest';
+
+type User = { userId: number; userName: string };
+
+type DotUser = DelimiterCasedProperties<User, '.'>;
+//=> { 'user.id': number; 'user.name': string }
+```
+
+---
+
+### `DelimiterCasedPropertiesDeep<T, Delimiter, Options?>`
+
+Recursively convert all object property keys to a custom-delimited case.
+
+```typescript
+import type { DelimiterCasedPropertiesDeep } from 'type-fest';
+
+type Result = DelimiterCasedPropertiesDeep<{
+  userInfo: { userId: number };
+}, '~'>;
+// { 'user~info': { 'user~id': number } }
+```
+
+---
+
+## Real-world use case: API response mapping
+
+A common pattern is to receive `snake_case` JSON from a REST API and convert it to `camelCase` for use in TypeScript. With type-fest you can express this transformation at the type level without writing a single runtime mapping function:
+
+```typescript
+import type { CamelCasedPropertiesDeep } from 'type-fest';
+
+// Raw shape returned by the API
+type ApiUser = {
+  user_id: number;
+  first_name: string;
+  last_name: string;
+  address: {
+    street_address: string;
+    postal_code: string;
+  };
+};
+
+// TypeScript-idiomatic shape used throughout your app
+type User = CamelCasedPropertiesDeep<ApiUser>;
+// {
+//   userId: number;
+//   firstName: string;
+//   lastName: string;
+//   address: {
+//     streetAddress: string;
+//     postalCode: string;
+//   };
+// }
+
+// A single cast at the fetch boundary is all you need
+async function fetchUser(id: number): Promise<User> {
+  const response = await fetch(`/api/users/${id}`);
+  return response.json() as User;
+}
+```
+
+<Tip>
+Pair `CamelCasedPropertiesDeep` with a runtime `camelcaseKeys` library (such as `camelcase-keys`) so the cast at the boundary is always valid: the type transformation mirrors the runtime transformation exactly.
+</Tip>

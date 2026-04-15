@@ -1,0 +1,603 @@
+---
+title: "Object utility types reference"
+description: "Reference for type-fest's object utility types: filter keys, control optionality and readonly, enforce structural constraints, and transform object shapes."
+---
+
+type-fest provides a rich set of object utility types that go well beyond TypeScript's built-in `Partial`, `Required`, `Readonly`, and `Omit`. These types let you remove specific keys, pick by value type, control whether individual properties are optional or readonly, enforce structural constraints, and reshape objects in ways that the standard library does not support.
+
+## Removing and filtering keys
+
+### `Except<ObjectType, KeysType, Options?>`
+
+A stricter version of `Omit`. Unlike `Omit`, `Except` restricts the removed keys to those that actually exist on `ObjectType`, catching typos and tracking rename refactors.
+
+```typescript
+import type { Except } from 'type-fest';
+
+type Foo = {
+  a: number;
+  b: string;
+};
+
+type FooWithoutA = Except<Foo, 'a'>;
+//=> {b: string}
+```
+
+Pass `{requireExactProps: true}` to also disallow assigning the removed keys at all (they become `never` in the resulting type):
+
+```typescript
+import type { Except } from 'type-fest';
+
+type FooWithoutB = Except<Foo, 'b', {requireExactProps: true}>;
+//=> {a: number} & Partial<Record<'b', never>>
+
+// @ts-expect-error
+const bad: FooWithoutB = {a: 1, b: '2'};
+// Type 'string' is not assignable to type 'undefined'.
+```
+
+`Except` also handles index signatures correctly where `Omit` falls short:
+
+```typescript
+import type { Except } from 'type-fest';
+
+type UserData = {
+  [metadata: string]: string;
+  email: string;
+  name: string;
+};
+
+// Omit breaks with index signatures
+type BadPayload = Omit<UserData, 'email'>;
+//=> {[x: string]: string; [x: number]: string}
+
+// Except preserves structure correctly
+type GoodPayload = Except<UserData, 'email'>;
+//=> {[x: string]: string; name: string}
+```
+
+<Note>
+`Except` uses homomorphic mapped types, which preserves property modifiers (optional `?`, readonly) on the keys that remain.
+</Note>
+
+### `ConditionalKeys<Base, Condition>`
+
+Extract a union of keys from `Base` whose value type extends `Condition`.
+
+```typescript
+import type { ConditionalKeys } from 'type-fest';
+
+type Example = {
+  a: string;
+  b: string | number;
+  c?: string;
+  d: {};
+};
+
+type StringKeys = ConditionalKeys<Example, string>;
+//=> 'a'
+```
+
+To match optional keys, include `undefined` in `Condition`:
+
+```typescript
+import type { ConditionalKeys } from 'type-fest';
+
+type OptionalStringKeys = ConditionalKeys<{a?: string}, string | undefined>;
+//=> 'a'
+```
+
+### `DistributedOmit<T, Keys>`
+
+TypeScript's `Omit` does not distribute over union types — it merges all union members first, erasing member-specific properties. `DistributedOmit` applies `Omit` to each union member separately, preserving discriminant-based narrowing.
+
+```typescript
+import type { DistributedOmit } from 'type-fest';
+
+type A = { discriminant: 'A'; foo: string; a: number };
+type B = { discriminant: 'B'; foo: string; b: string };
+type Union = A | B;
+
+// Built-in Omit: merges members, loses discriminant narrowing
+type Broken = Omit<Union, 'foo'>;
+//=> {discriminant: 'A' | 'B'}
+
+// DistributedOmit: applies omit to each member
+type Fixed = DistributedOmit<Union, 'foo'>;
+//=> {discriminant: 'A'; a: number} | {discriminant: 'B'; b: string}
+
+declare const result: Fixed;
+if (result.discriminant === 'A') {
+  console.log(result.a); // OK — type narrowed correctly
+}
+```
+
+### `DistributedPick<T, Keys>`
+
+Like `DistributedOmit`, but distributes `Pick` over union members to preserve their individual shapes.
+
+```typescript
+import type { DistributedPick } from 'type-fest';
+
+type A = { discriminant: 'A'; foo: { bar: string } };
+type B = { discriminant: 'B'; foo: { baz: string } };
+
+// Built-in Pick loses the union members' individuality
+type Broken = Pick<A | B, 'discriminant' | 'foo'>;
+//=> {discriminant: 'A' | 'B'; foo: {bar: string} | {baz: string}}
+
+// DistributedPick preserves each member
+type Fixed = DistributedPick<A | B, 'discriminant' | 'foo'>;
+//=> {discriminant: 'A'; foo: {bar: string}} | {discriminant: 'B'; foo: {baz: string}}
+```
+
+### `ConditionalPick<Base, Condition>`
+
+Pick keys whose value type extends `Condition`. Returns the narrowed object type.
+
+```typescript
+import type { Primitive, ConditionalPick } from 'type-fest';
+
+class Awesome {
+  constructor(
+    public name: string,
+    public successes: number,
+    public failures: bigint,
+  ) {}
+
+  run() { /* ... */ }
+}
+
+type PrimitiveFields = ConditionalPick<Awesome, Primitive>;
+//=> {name: string; successes: number; failures: bigint}
+```
+
+### `ConditionalExcept<Base, Condition>`
+
+The inverse of `ConditionalPick`. Exclude keys whose value type extends `Condition`.
+
+```typescript
+import type { Primitive, ConditionalExcept } from 'type-fest';
+
+type NonPrimitiveFields = ConditionalExcept<Awesome, Primitive>;
+//=> {run: () => void}
+```
+
+---
+
+## Controlling optionality and readonly
+
+### `SetOptional<BaseType, Keys>`
+
+Make specific keys optional while keeping all other keys unchanged.
+
+```typescript
+import type { SetOptional } from 'type-fest';
+
+type Foo = {
+  a: number;
+  b?: string;
+  c: boolean;
+};
+
+type SomeOptional = SetOptional<Foo, 'b' | 'c'>;
+//=> {a: number; b?: string; c?: boolean}
+```
+
+### `SetRequired<BaseType, Keys>`
+
+Make specific keys required while keeping all other keys unchanged. Also works on tuple indices.
+
+```typescript
+import type { SetRequired } from 'type-fest';
+
+type Foo = {
+  a?: number;
+  b: string;
+  c?: boolean;
+};
+
+type SomeRequired = SetRequired<Foo, 'b' | 'c'>;
+//=> {a?: number; b: string; c: boolean}
+
+// Works on tuple indices too
+type Tuple = SetRequired<[number?, number?, number?], 0 | 1>;
+//=> [number, number, number?]
+```
+
+### `SetReadonly<BaseType, Keys>`
+
+Make specific keys readonly while keeping all other keys unchanged.
+
+```typescript
+import type { SetReadonly } from 'type-fest';
+
+type Foo = {
+  a: number;
+  readonly b: string;
+  c: boolean;
+};
+
+type SomeReadonly = SetReadonly<Foo, 'b' | 'c'>;
+//=> {a: number; readonly b: string; readonly c: boolean}
+```
+
+### `SetNonNullable<BaseType, Keys?>`
+
+Remove `null` and `undefined` from specific key value types. If no keys are provided, all keys are made non-nullable.
+
+```typescript
+import type { SetNonNullable } from 'type-fest';
+
+type Foo = {
+  a: number | null;
+  b: string | undefined;
+  c?: boolean | null;
+};
+
+type SomeNonNullable = SetNonNullable<Foo, 'b' | 'c'>;
+//=> {a: null | number; b: string; c?: boolean}
+
+type AllNonNullable = SetNonNullable<Foo>;
+//=> {a: number; b: string; c?: boolean}
+```
+
+<Note>
+`SetNonNullable` preserves the optional modifier on a key (`c?`) even after removing `null` from the value type.
+</Note>
+
+### `Writable<BaseType, Keys?>`
+
+Strip the `readonly` modifier from object properties, arrays, `ReadonlyMap`, and `ReadonlySet`. The inverse of `Readonly<T>`.
+
+```typescript
+import type { Writable } from 'type-fest';
+
+type Foo = {
+  readonly a: number;
+  readonly b: readonly string[];
+  readonly c: boolean;
+};
+
+const writableFoo: Writable<Foo> = {a: 1, b: ['2'], c: true};
+writableFoo.a = 3; // OK
+
+// Only strip readonly from 'b' and 'c'
+type SomeWritable = Writable<Foo, 'b' | 'c'>;
+//=> {readonly a: number; b: readonly string[]; c: boolean}
+```
+
+<Note>
+`Writable` only strips the `readonly` modifier one level deep. The value of a property (e.g., `b: readonly string[]`) remains readonly unless you also use `WritableDeep`.
+</Note>
+
+### `WritableDeep<T>`
+
+Recursively strip `readonly` from all nested properties, arrays, maps, and sets. The inverse of `ReadonlyDeep<T>`.
+
+```typescript
+import type { WritableDeep } from 'type-fest';
+
+type Foo = {
+  readonly a: number;
+  readonly b: readonly string[];
+  readonly c: boolean;
+};
+
+const deep: WritableDeep<Foo> = {a: 1, b: ['2'], c: true};
+deep.a = 3;         // OK
+deep.b[0] = 'new';  // OK — b's elements are now writable too
+deep.b = ['other']; // OK
+```
+
+<Warning>
+Types containing overloaded functions are not made deeply writable due to a TypeScript limitation.
+</Warning>
+
+---
+
+## Constraint types
+
+These types enforce structural rules on objects at the type level.
+
+### `RequireAtLeastOne<ObjectType, KeysType?>`
+
+Require that at least one of the specified keys is present. All remaining keys stay as-is.
+
+```typescript
+import type { RequireAtLeastOne } from 'type-fest';
+
+type Responder = {
+  text?: () => string;
+  json?: () => string;
+  secure?: boolean;
+};
+
+const responder: RequireAtLeastOne<Responder, 'text' | 'json'> = {
+  json: () => '{"message": "ok"}',
+  secure: true,
+};
+```
+
+### `RequireExactlyOne<ObjectType, KeysType?>`
+
+Require that exactly one of the specified keys is present, and disallow the others.
+
+```typescript
+import type { RequireExactlyOne } from 'type-fest';
+
+type Responder = {
+  text: () => string;
+  json: () => string;
+  secure: boolean;
+};
+
+const responder: RequireExactlyOne<Responder, 'text' | 'json'> = {
+  // Adding 'text' here would cause a compile error.
+  json: () => '{"message": "ok"}',
+  secure: true,
+};
+```
+
+### `RequireAllOrNone<ObjectType, KeysType?>`
+
+Require all of the specified keys, or none of them. This models mutually-inclusive fields.
+
+```typescript
+import type { RequireAllOrNone } from 'type-fest';
+
+type Responder = {
+  text?: () => string;
+  json?: () => string;
+  secure: boolean;
+};
+
+// Valid: provide none of the optional pair
+const r1: RequireAllOrNone<Responder, 'text' | 'json'> = {secure: true};
+
+// Valid: provide both of the optional pair
+const r2: RequireAllOrNone<Responder, 'text' | 'json'> = {
+  text: () => 'hi',
+  json: () => 'ok',
+  secure: true,
+};
+```
+
+### `RequireOneOrNone<ObjectType, KeysType?>`
+
+Require exactly one or none of the specified keys. This combines `RequireExactlyOne` and "none".
+
+```typescript
+import type { RequireOneOrNone } from 'type-fest';
+
+type Responder = RequireOneOrNone<{
+  text: () => string;
+  json: () => string;
+  secure: boolean;
+}, 'text' | 'json'>;
+
+const r1: Responder = {secure: true};              // OK — none
+const r2: Responder = {text: () => 'hi', secure: true}; // OK — exactly one
+const r3: Responder = {json: () => 'ok', secure: true}; // OK — exactly one
+```
+
+### `SingleKeyObject<ObjectType>`
+
+Require that a type has exactly one key. Evaluates to `never` for empty or multi-key types.
+
+```typescript
+import type { SingleKeyObject } from 'type-fest';
+
+declare function someFunction<T>(parameter: SingleKeyObject<T>): void;
+
+someFunction({value: true}); // OK
+
+// @ts-expect-error
+someFunction({value: true, otherKey: true});
+// Argument of type '{...}' is not assignable to parameter of type 'never'.
+```
+
+### `Exact<ParameterType, InputType>`
+
+Disallow excess properties on a type, even when the input is a variable rather than an inline object literal.
+
+TypeScript normally only checks excess properties on inline object literals:
+
+```typescript
+type OnlyAcceptName = {name: string};
+
+declare function onlyAcceptName(arg: OnlyAcceptName): void;
+
+const input = {name: 'Alice', id: 1};
+onlyAcceptName(input); // No error! TypeScript misses the excess 'id'
+```
+
+`Exact` catches it:
+
+```typescript
+import type { Exact } from 'type-fest';
+
+declare function onlyAcceptNameImproved<T extends Exact<OnlyAcceptName, T>>(arg: T): void;
+
+const input = {name: 'Alice', id: 1};
+// @ts-expect-error
+onlyAcceptNameImproved(input); // Compilation error — 'id' is excess
+```
+
+---
+
+## Transformations
+
+### `ValueOf<ObjectType, ValueType?>`
+
+Create a union of all value types in an object. Optionally specify which keys to include.
+
+```typescript
+import type { ValueOf } from 'type-fest';
+
+type A = ValueOf<{id: number; name: string; active: boolean}>;
+//=> string | number | boolean
+
+type B = ValueOf<{id: number; name: string; active: boolean}, 'name'>;
+//=> string
+
+type C = ValueOf<{id: number; name: string; active: boolean}, 'id' | 'name'>;
+//=> string | number
+```
+
+### `Stringified<ObjectType>`
+
+Replace all property value types with `string`. Useful for modelling form state.
+
+```typescript
+import type { Stringified } from 'type-fest';
+
+type Car = {
+  model: string;
+  speed: number;
+};
+
+const carForm: Stringified<Car> = {
+  model: 'Foo',
+  speed: '101', // number becomes string
+};
+```
+
+### `Schema<Type, Value, Options?>`
+
+Recursively replace all leaf property value types with a given `Value` type. Useful for form validation schemas, config descriptors, and parsers.
+
+```typescript
+import type { Schema } from 'type-fest';
+
+type User = {
+  id: string;
+  name: {
+    firstname: string;
+    lastname: string;
+  };
+  active: boolean;
+};
+
+type UserMask = Schema<User, 'mask' | 'hide' | 'show'>;
+
+const userMaskSettings: UserMask = {
+  id: 'show',
+  name: {
+    firstname: 'show',
+    lastname: 'mask',
+  },
+  active: 'show',
+};
+```
+
+By default arrays are also recursed into. Pass `{recurseIntoArrays: false}` to replace whole arrays with the value type instead.
+
+### `Spread<FirstType, SecondType>`
+
+Model the type produced by the `{...a, ...b}` spread syntax. Unlike `Merge`, it correctly reflects the fact that optional keys in the second type do not necessarily override the first.
+
+```typescript
+import type { Spread } from 'type-fest';
+
+type Foo = {a: number; b?: string};
+type Bar = {b?: number; c: boolean};
+
+type FooBar = Spread<Foo, Bar>;
+//=> {a: number; b?: string | number; c: boolean}
+```
+
+Also works for arrays and tuples:
+
+```typescript
+import type { Spread } from 'type-fest';
+
+type Numbers = Spread<number[], string[]>;
+//=> (number | string)[]
+```
+
+### `SetFieldType<BaseType, Keys, NewType, Options?>`
+
+Change the type of one or more existing keys. Unlike `Merge`, `SetFieldType` enforces that the keys you are changing actually exist on the base type, and preserves `readonly` and optional modifiers by default.
+
+```typescript
+import type { SetFieldType } from 'type-fest';
+
+type MyModel = {
+  readonly id: number;
+  readonly createdAt: Date;
+  updatedAt?: Date;
+};
+
+// Change 'createdAt' and 'updatedAt' from Date to string
+type MyModelApi = SetFieldType<MyModel, 'createdAt' | 'updatedAt', string>;
+// {
+//   readonly id: number;
+//   readonly createdAt: string;  — still readonly
+//   updatedAt?: string;          — still optional
+// }
+```
+
+Pass `{preservePropertyModifiers: false}` to strip modifiers from the changed keys:
+
+```typescript
+import type { SetFieldType } from 'type-fest';
+
+type MyModelApi2 = SetFieldType<MyModel, 'createdAt' | 'updatedAt', string, {preservePropertyModifiers: false}>;
+// {
+//   readonly id: number;
+//   createdAt: string;   — no longer readonly
+//   updatedAt: string;   — no longer optional
+// }
+```
+
+<Note>
+Use `SetFieldType` when changing individual key types. Use `Merge` when you need to set multiple keys to different types simultaneously.
+</Note>
+
+---
+
+## Index signatures
+
+### `OmitIndexSignature<ObjectType>`
+
+Remove all index signatures (`[x: string]: any`, `[x: number]: any`, etc.) from a type, leaving only explicitly declared property keys.
+
+```typescript
+import type { OmitIndexSignature } from 'type-fest';
+
+type Example = {
+  [x: string]: any;
+  [x: number]: any;
+  foo: 'bar';
+  qux?: 'baz';
+};
+
+type WithoutIndexSignatures = OmitIndexSignature<Example>;
+//=> {foo: 'bar'; qux?: 'baz'}
+```
+
+<Tip>
+Use `OmitIndexSignature` when working with third-party types that include overly permissive index signatures that interfere with type safety.
+</Tip>
+
+### `PickIndexSignature<ObjectType>`
+
+The counterpart of `OmitIndexSignature`. Keeps only index signatures, discarding explicitly defined property keys.
+
+```typescript
+import type { PickIndexSignature } from 'type-fest';
+
+type Example = {
+  [x: string]: unknown;
+  [x: number]: unknown;
+  foo: 'bar';
+  qux?: 'baz';
+};
+
+type OnlyIndexSignatures = PickIndexSignature<Example>;
+// {
+//   [x: string]: unknown;
+//   [x: number]: unknown;
+// }
+```

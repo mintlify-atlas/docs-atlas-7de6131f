@@ -1,0 +1,430 @@
+---
+title: "Deep object transformation types reference"
+description: "Reference for type-fest's deep object types: recursively apply optional, required, readonly, and writable modifiers, and pick or omit nested paths."
+---
+
+TypeScript's built-in `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T>`, and `Omit<T>` all operate one level deep. For deeply nested structures — configuration objects, API responses, complex domain models — you need recursive variants. type-fest provides a full suite of deep transformation types that propagate modifiers into every nested object, array, tuple, `Map`, and `Set`.
+
+## Deep modifiers
+
+### `PartialDeep<T, Options?>`
+
+Make all properties of `T` optional recursively. Accepts an options object to control behavior.
+
+```typescript
+import type { PartialDeep } from 'type-fest';
+
+let settings = {
+  textEditor: {
+    fontSize: 14,
+    fontColor: '#000000',
+    fontWeight: 400,
+  },
+  autocomplete: false,
+  autosave: true,
+};
+
+const applySavedSettings = (saved: PartialDeep<typeof settings>) => ({
+  ...settings,
+  ...saved,
+  textEditor: {...settings.textEditor, ...saved.textEditor},
+});
+
+settings = applySavedSettings({textEditor: {fontWeight: 500}});
+```
+
+**Options (`PartialDeepOptions`):**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `recurseIntoArrays` | `false` | When `true`, also makes array/tuple elements optional |
+| `allowUndefinedInNonTupleArrays` | `false` | When `true` (requires `recurseIntoArrays: true`), allows `undefined` elements in non-tuple arrays |
+
+```typescript
+import type { PartialDeep } from 'type-fest';
+
+type Shape = {dimensions: [number, number]};
+
+const partial: PartialDeep<Shape, {recurseIntoArrays: true}> = {
+  dimensions: [], // OK — tuple elements are now optional
+};
+```
+
+<Tip>
+Use `Partial<T>` if you only need one level deep, and `PartialDeep<T>` for nested structures like config or API response bodies.
+</Tip>
+
+### `RequiredDeep<T>`
+
+Make all properties of `T` required recursively, removing all optional (`?`) modifiers.
+
+```typescript
+import type { RequiredDeep } from 'type-fest';
+
+type Settings = {
+  textEditor?: {
+    fontSize?: number;
+    fontColor?: string;
+  };
+  autocomplete?: boolean;
+};
+
+type RequiredSettings = RequiredDeep<Settings>;
+//=> {
+//   textEditor: {
+//     fontSize: number;
+//     fontColor: string;
+//   };
+//   autocomplete: boolean;
+// }
+```
+
+<Note>
+`RequiredDeep` removes the optional modifier but does not remove `undefined` from value types. For example, `fontWeight?: number | undefined` becomes `fontWeight: number | undefined`.
+</Note>
+
+<Warning>
+Types containing overloaded functions are not made deeply required due to a TypeScript limitation.
+</Warning>
+
+### `ReadonlyDeep<T>`
+
+Make all properties of `T` readonly recursively, including nested objects, arrays, tuples, maps, and sets.
+
+```typescript
+import type { ReadonlyDeep } from 'type-fest';
+
+declare const foo: {
+  a: string;
+  b: {c: number};
+  d: Array<{e: number}>;
+};
+
+declare const readonlyFoo: ReadonlyDeep<typeof foo>;
+
+// @ts-expect-error
+readonlyFoo.a = 'bar';
+// Error: Cannot assign to 'a' because it is a read-only property.
+
+// @ts-expect-error
+readonlyFoo.b.c = 4;
+// Error: Cannot assign to 'c' because it is a read-only property.
+
+// @ts-expect-error
+readonlyFoo.d.push({e: 6});
+// Error: Property 'push' does not exist on type 'ReadonlyArray<...>'.
+```
+
+<Tip>
+Use `ReadonlyDeep` when exposing deeply nested structures — such as imported JSON modules or parsed API responses — as completely immutable.
+</Tip>
+
+### `WritableDeep<T>`
+
+The inverse of `ReadonlyDeep<T>`. Recursively strips all `readonly` modifiers.
+
+```typescript
+import type { WritableDeep } from 'type-fest';
+
+type Foo = {
+  readonly a: number;
+  readonly b: readonly string[];
+  readonly c: boolean;
+};
+
+const deep: WritableDeep<Foo> = {a: 1, b: ['2'], c: true};
+deep.a = 3;          // OK
+deep.b[0] = 'new';   // OK — deeply writable
+deep.b = ['other'];  // OK
+```
+
+Use `Writable<T>` for a single-level strip of `readonly`.
+
+---
+
+## Deep filtering
+
+### `PickDeep<T, PathUnion>`
+
+Pick properties from a deeply nested object using dot-separated path strings. Supports both objects and arrays.
+
+```typescript
+import type { PickDeep } from 'type-fest';
+
+type Configuration = {
+  userConfig: {
+    name: string;
+    age: number;
+    address: [
+      {city1: string; street1: string},
+      {city2: string; street2: string},
+    ];
+  };
+  otherConfig: any;
+};
+
+type NameConfig = PickDeep<Configuration, 'userConfig.name'>;
+//=> {userConfig: {name: string}}
+
+type MultipleFields = PickDeep<Configuration, 'userConfig.name' | 'userConfig.age'>;
+//=> {userConfig: {name: string; age: number}}
+
+// Recurse into array index
+type Street = PickDeep<Configuration, 'userConfig.address.1.street2'>;
+//=> {userConfig: {address: [unknown, {street2: string}]}}
+```
+
+<Note>
+The path union must use only valid paths from the type. Use `Paths<T>` to get a union of all valid paths for a given type.
+</Note>
+
+### `OmitDeep<T, PathUnion>`
+
+Remove properties from a deeply nested object using dot-separated path strings. Supports arrays; removed array items are replaced with `unknown` at the specified index.
+
+```typescript
+import type { OmitDeep } from 'type-fest';
+
+type Info = {
+  userInfo: {
+    name: string;
+    uselessInfo: {foo: string};
+  };
+};
+
+type UsefulInfo = OmitDeep<Info, 'userInfo.uselessInfo'>;
+//=> {userInfo: {name: string}}
+
+// Multiple paths at once
+type Info1 = {
+  userInfo: {
+    name: string;
+    uselessField: string;
+    uselessInfo: {foo: string};
+  };
+};
+
+type Cleaned = OmitDeep<Info1, 'userInfo.uselessInfo' | 'userInfo.uselessField'>;
+//=> {userInfo: {name: string}}
+
+// Removing an array element replaces it with unknown
+type Tuple = OmitDeep<[1, 'foo', 2], '1'>;
+//=> [1, unknown, 2]
+```
+
+### `ConditionalPickDeep<T, Condition, Options?>`
+
+Recursively pick keys whose value type matches `Condition`. Uses `extends` matching by default; pass `{condition: 'equality'}` for exact matching.
+
+```typescript
+import type { ConditionalPickDeep } from 'type-fest';
+
+type Example = {
+  a: string;
+  b: string | boolean;
+  c: {
+    d: string;
+    e: {
+      f?: string;
+      g?: boolean;
+    };
+    j: boolean;
+  };
+};
+
+type StringPick = ConditionalPickDeep<Example, string>;
+//=> {a: string; c: {d: string}}
+
+type OptionalStringPick = ConditionalPickDeep<Example, string | undefined>;
+//=> {a: string; c: {d: string; e: {f?: string}}}
+
+// Exact match only
+type ExactOptional = ConditionalPickDeep<Example, string | undefined, {condition: 'equality'}>;
+//=> {c: {e: {f?: string}}}
+```
+
+---
+
+## Deep access
+
+### `Get<BaseType, Path, Options?>`
+
+Access a deeply nested property type using a dot-prop or bracket-notation path string, matching the behavior of Lodash's `.get()` function.
+
+```typescript
+import type { Get } from 'type-fest';
+
+type ApiResponse = {
+  hits: {
+    hits: Array<{
+      _id: string;
+      _source: {
+        name: Array<{given: string[]; family: string}>;
+        birthDate: string;
+      };
+    }>;
+  };
+};
+
+type NameType = Get<ApiResponse, 'hits.hits[0]._source.name'>;
+//=> Array<{given: string[]; family: string}> | undefined
+
+// Also accepts an array of path segments
+type NameTypeArray = Get<ApiResponse, ['hits', 'hits', '0', '_source', 'name']>;
+//=> Array<{given: string[]; family: string}> | undefined
+```
+
+By default, `Get` includes `undefined` in the return type (`strict: true`). Disable this for contexts where you know the path always resolves:
+
+```typescript
+import type { Get } from 'type-fest';
+
+type Relaxed = Get<string[], '3', {strict: false}>;
+//=> string
+```
+
+Pair `Get` with a runtime `.get()` helper for fully type-safe deep property access:
+
+```typescript
+import type { Get } from 'type-fest';
+
+declare function get<BaseType, const Path extends string>(
+  object: BaseType,
+  path: Path,
+): Get<BaseType, Path>;
+```
+
+### `Paths<T, Options?>`
+
+Generate a union of all valid dot-separated path strings for a given type. Use this to constrain path arguments to paths that actually exist.
+
+```typescript
+import type { Paths } from 'type-fest';
+
+type Project = {
+  filename: string;
+  folder: {
+    subfolder: {
+      filename: string;
+    };
+  };
+  items: string[];
+};
+
+type ProjectPaths = Paths<Project>;
+//=> 'filename' | 'folder' | 'folder.subfolder' | 'folder.subfolder.filename'
+//   | 'items' | `items.${number}`
+
+declare function open<Path extends ProjectPaths>(path: Path): void;
+
+open('filename');                   // OK
+open('folder.subfolder.filename');  // OK
+// @ts-expect-error
+open('nonexistent');                // Error
+```
+
+**Options (`PathsOptions`):**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `maxRecursionDepth` | `5` | Maximum path depth to generate |
+| `bracketNotation` | `false` | Use `array[0]` instead of `array.0` notation |
+| `leavesOnly` | `false` | Only return paths to leaf values (not intermediate objects) |
+| `depth` | `number` | Return only paths at the exact specified depth |
+
+```typescript
+import type { Paths } from 'type-fest';
+
+type Post = {
+  id: number;
+  author: {id: number; name: {first: string; last: string}};
+};
+
+type LeafPaths = Paths<Post, {leavesOnly: true}>;
+//=> 'id' | 'author.id' | 'author.name.first' | 'author.name.last'
+
+type BracketPaths = Paths<{arr: ['foo']}, {bracketNotation: true}>;
+//=> 'arr' | 'arr[0]'
+```
+
+---
+
+## Deep simplification
+
+### `SimplifyDeep<Type, ExcludeType?>`
+
+Recursively flatten nested intersection types into a single readable object type. This improves IDE tooltips for complex composed types.
+
+```typescript
+import type { SimplifyDeep } from 'type-fest';
+
+type PositionX = {left: number; right: number};
+type PositionY = {top: number; bottom: number};
+type Properties1 = {height: number; position: PositionY};
+type Properties2 = {width: number; position: PositionX};
+
+// Without SimplifyDeep: shows as 'Properties1 & Properties2'
+type Composed = Properties1 & Properties2;
+
+// With SimplifyDeep: shows all fields expanded
+type Simplified = SimplifyDeep<Properties1 & Properties2>;
+// {
+//   height: number;
+//   width: number;
+//   position: {
+//     top: number;
+//     bottom: number;
+//     left: number;
+//     right: number;
+//   };
+// }
+```
+
+Pass a type as `ExcludeType` to prevent simplification of specific subtypes:
+
+```typescript
+import type { SimplifyDeep } from 'type-fest';
+
+type ComplexType = {a: string; b: 'b'; c: number};
+
+type Simplified = SimplifyDeep<Properties1 & Properties2, ComplexType>;
+// ComplexType properties are left as-is, everything else is expanded
+```
+
+### `Schema<Type, Value, Options?>`
+
+Recursively replace all leaf property value types with a given `Value` type. Useful for building form schemas, validation descriptors, and similar structures that mirror an object's shape.
+
+```typescript
+import type { Schema } from 'type-fest';
+
+type User = {
+  id: string;
+  name: {firstname: string; lastname: string};
+  active: boolean;
+  location: [latitude: number, longitude: number];
+};
+
+type UserMask = Schema<User, 'mask' | 'hide' | 'show'>;
+
+const settings: UserMask = {
+  id: 'show',
+  name: {firstname: 'show', lastname: 'mask'},
+  active: 'show',
+  location: ['hide', 'hide'],
+};
+```
+
+Pass `{recurseIntoArrays: false}` to replace entire arrays with the value type instead of recursing:
+
+```typescript
+import type { Schema } from 'type-fest';
+
+type Participants = {
+  attendees: string[];
+  speakers: string[];
+};
+
+type CountSchema = Schema<Participants, number, {recurseIntoArrays: false}>;
+//=> {attendees: number; speakers: number}
+```

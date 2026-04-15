@@ -1,0 +1,321 @@
+---
+title: "String type manipulation with type-fest: full guide"
+description: "Explore type-level string operations in type-fest: case conversion, property renaming, Split, Replace, Trim, and preserving autocomplete with LiteralUnion."
+---
+
+TypeScript's template literal types unlock powerful string manipulation at the type level, but implementing them correctly—handling edge cases like consecutive uppercase letters, punctuation, and index signatures—is tricky. type-fest provides a comprehensive suite of string utility types that are battle-tested and ready to use.
+
+## String case conversion
+
+type-fest includes types for every common case convention. All of them operate purely at the type level, so there is no runtime cost.
+
+<Tabs>
+  <Tab title="CamelCase">
+    ```typescript
+    import type { CamelCase } from 'type-fest';
+
+    // From kebab-case:
+    const someVariable: CamelCase<'foo-bar'> = 'fooBar';
+
+    // From snake_case:
+    const dbField: CamelCase<'full_family_name'> = 'fullFamilyName';
+
+    // Preserve consecutive uppercase letters:
+    const withAcronym: CamelCase<'foo-BAR-baz', { preserveConsecutiveUppercase: true }> = 'fooBARBaz';
+
+    // Split on punctuation characters:
+    const withPunctuation: CamelCase<'foo-bar:BAZ', { splitOnPunctuation: true }> = 'fooBarBaz';
+    ```
+  </Tab>
+  <Tab title="KebabCase">
+    ```typescript
+    import type { KebabCase } from 'type-fest';
+
+    // From camelCase:
+    const cssClass: KebabCase<'fooBar'> = 'foo-bar';
+
+    // Disable splitting on numbers:
+    const p2p: KebabCase<'p2pNetwork', { splitOnNumbers: false }> = 'p2p-network';
+
+    // Split on punctuation:
+    const selector: KebabCase<'div.card::after', { splitOnPunctuation: true }> = 'div-card-after';
+    ```
+  </Tab>
+  <Tab title="Other cases">
+    ```typescript
+    import type { SnakeCase, ScreamingSnakeCase, PascalCase, DelimiterCase } from 'type-fest';
+
+    type A = SnakeCase<'fooBar'>;          //=> 'foo_bar'
+    type B = ScreamingSnakeCase<'fooBar'>; //=> 'FOO_BAR'
+    type C = PascalCase<'foo-bar'>;        //=> 'FooBar'
+    type D = DelimiterCase<'fooBar', '.'>; //=> 'foo.bar'
+    ```
+  </Tab>
+</Tabs>
+
+### Using case types in mapped types
+
+All case conversion types work seamlessly as key remappers inside mapped types:
+
+```typescript
+import type { CamelCase, KebabCase } from 'type-fest';
+
+type RawOptions = {
+  'dry-run': boolean;
+  'full_family_name': string;
+  foo: number;
+  BAR: string;
+  QUZ_QUX: number;
+};
+
+// Remap all keys to camelCase at the type level:
+type CamelCasedOptions = {
+  [K in keyof RawOptions as CamelCase<K>]: RawOptions[K];
+};
+// {
+//   dryRun: boolean;
+//   fullFamilyName: string;
+//   foo: number;
+//   bar: string;
+//   quzQux: number;
+// }
+
+type CliOptions = {
+  dryRun: boolean;
+  includeFile: string;
+  foo: number;
+};
+
+// Remap all keys to kebab-case for CLI flags:
+type KebabCasedOptions = {
+  [K in keyof CliOptions as KebabCase<K>]: CliOptions[K];
+};
+// { 'dry-run': boolean; 'include-file': string; foo: number }
+```
+
+---
+
+## Property case conversion
+
+For transforming entire object types—not just individual strings—type-fest provides dedicated property conversion types.
+
+### CamelCasedProperties
+
+Converts only the top-level keys of an object to camelCase:
+
+```typescript
+import type { CamelCasedProperties } from 'type-fest';
+
+type User = {
+  UserId: number;
+  UserName: string;
+};
+
+const result: CamelCasedProperties<User> = {
+  userId: 1,
+  userName: 'Tom',
+};
+```
+
+### CamelCasedPropertiesDeep
+
+Recursively converts all keys at every nesting level, including inside arrays:
+
+```typescript
+import type { CamelCasedPropertiesDeep } from 'type-fest';
+
+type UserWithFriends = {
+  UserInfo: {
+    UserId: number;
+    UserName: string;
+  };
+  UserFriends: Array<{
+    UserId: number;
+    UserName: string;
+  }>;
+};
+
+const result: CamelCasedPropertiesDeep<UserWithFriends> = {
+  userInfo: {
+    userId: 1,
+    userName: 'Tom',
+  },
+  userFriends: [
+    { userId: 2, userName: 'Jerry' },
+    { userId: 3, userName: 'Spike' },
+  ],
+};
+```
+
+### Real-world use case: API response transformation
+
+A common pattern is receiving snake_case or PascalCase data from an API and converting it to camelCase for use in your TypeScript application—all without any runtime transformation of the types themselves:
+
+```typescript
+import type { CamelCasedPropertiesDeep } from 'type-fest';
+
+// The raw shape returned by a REST API
+type ApiUser = {
+  user_id: number;
+  first_name: string;
+  last_name: string;
+  address_info: {
+    street_name: string;
+    postal_code: string;
+  };
+};
+
+// The shape your application works with
+type AppUser = CamelCasedPropertiesDeep<ApiUser>;
+// {
+//   userId: number;
+//   firstName: string;
+//   lastName: string;
+//   addressInfo: {
+//     streetName: string;
+//     postalCode: string;
+//   };
+// }
+
+function transformUser(raw: ApiUser): AppUser {
+  // Your transformation logic here
+  return raw as unknown as AppUser;
+}
+```
+
+<Tip>
+type-fest also provides `KebabCasedProperties`, `KebabCasedPropertiesDeep`, `SnakeCasedProperties`, `SnakeCasedPropertiesDeep`, `PascalCasedProperties`, and `PascalCasedPropertiesDeep` for other naming conventions.
+</Tip>
+
+---
+
+## String operations
+
+### Trim
+
+Removes leading and trailing whitespace from a string literal type:
+
+```typescript
+import type { Trim } from 'type-fest';
+
+type Example = Trim<'  foo  '>;
+//=> 'foo'
+```
+
+### Split
+
+Splits a string literal type into a tuple of strings at each occurrence of a delimiter:
+
+```typescript
+import type { Split } from 'type-fest';
+
+// Ideal for typing functions like String.prototype.split:
+declare function split<S extends string, D extends string>(
+  string: S,
+  separator: D,
+): Split<S, D>;
+
+type Item = 'foo' | 'bar' | 'baz' | 'waldo';
+const items = 'foo,bar,baz,waldo';
+const array: Item[] = split(items, ',');
+//=> ['foo', 'bar', 'baz', 'waldo']
+```
+
+By default `Split` requires both the string and delimiter to be string literals. Use `strictLiteralChecks: false` to handle template literal strings:
+
+```typescript
+import type { Split } from 'type-fest';
+
+type Example = Split<`foo.${string}.bar`, '.', { strictLiteralChecks: false }>;
+//=> ['foo', string, 'bar']
+```
+
+### Replace
+
+Replaces the first (or all) occurrences of a search string within a string literal type:
+
+```typescript
+import type { Replace } from 'type-fest';
+
+declare function replace<
+  Input extends string,
+  Search extends string,
+  Replacement extends string,
+>(input: Input, search: Search, replacement: Replacement): Replace<Input, Search, Replacement>;
+
+declare function replaceAll<
+  Input extends string,
+  Search extends string,
+  Replacement extends string,
+>(input: Input, search: Search, replacement: Replacement): Replace<Input, Search, Replacement, { all: true }>;
+
+replace('hello ?', '?', '🦄');
+//=> 'hello 🦄'  (exact literal return type, not just `string`)
+
+replaceAll('10:42:00', ':', '-');
+//=> '10-42-00'
+
+replaceAll('__userName__', '__', '');
+//=> 'userName'
+```
+
+---
+
+## LiteralUnion
+
+### The autocomplete problem
+
+When you combine a primitive type like `string` with literal types in a union, TypeScript loses all information about the individual literals. IDEs show no autocomplete suggestions for the literals because `string` absorbs them:
+
+```typescript
+// Without LiteralUnion
+type Pet = 'dog' | 'cat' | string;
+
+const pet: Pet = '';
+// Typing in your IDE gives NO suggestions for 'dog' or 'cat'
+```
+
+### The solution
+
+`LiteralUnion` preserves autocomplete by intersecting the base primitive type with `Record<never, never>`, which keeps `string` as a valid type while preventing it from collapsing the literal members:
+
+```typescript
+import type { LiteralUnion } from 'type-fest';
+
+type Pet = LiteralUnion<'dog' | 'cat', string>;
+
+const pet: Pet = '';
+// Typing now shows 'dog' and 'cat' as autocomplete suggestions,
+// while still accepting any arbitrary string.
+```
+
+**Type signature:**
+
+```typescript
+export type LiteralUnion<
+  LiteralType,
+  BaseType extends Primitive,
+> = LiteralType | (BaseType & Record<never, never>);
+```
+
+### Practical example: color systems
+
+```typescript
+import type { LiteralUnion } from 'type-fest';
+
+type Color = LiteralUnion<
+  'red' | 'green' | 'blue' | 'white' | 'black',
+  string
+>;
+
+// Offers autocomplete for the named colors,
+// but also accepts hex values, rgb(), etc.
+function setColor(color: Color) { /* ... */ }
+
+setColor('red');         // autocomplete ✓
+setColor('#ff0000');     // also valid ✓
+```
+
+<Note>
+`LiteralUnion` is a workaround for [microsoft/TypeScript#29729](https://github.com/Microsoft/TypeScript/issues/29729). It will be deprecated once TypeScript natively preserves literal autocomplete in mixed unions.
+</Note>

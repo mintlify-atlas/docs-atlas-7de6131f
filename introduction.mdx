@@ -1,0 +1,90 @@
+---
+title: "type-fest: A collection of essential TypeScript types"
+description: "type-fest is a curated library of essential TypeScript utility types that fill the gaps left by TypeScript's built-in type helpers."
+---
+
+type-fest is an open-source TypeScript library authored by Sindre Sorhus that provides over 200 carefully designed utility types. It fills critical gaps in TypeScript's standard type toolbox — from deep object transformations and strict key exclusion to nominal typing, JSON types, and numeric operations. Rather than copy-pasting workarounds across projects, you install type-fest once and import exactly what you need.
+
+## Why type-fest?
+
+TypeScript ships with a small set of built-in utility types: `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `Record`, and a handful of others. These cover common, shallow transformations well, but they leave a long list of everyday patterns unaddressed:
+
+- **No deep variants.** `Partial<T>` makes only the top level optional. To recurse through a nested config object, you need `PartialDeep`.
+- **Loose key checking.** `Omit<T, K>` accepts any string as `K`, including keys that don't exist on `T`. `Except` enforces that you can only omit keys that are actually present.
+- **No nominal typing.** TypeScript uses structural typing throughout, so two types with identical shapes are interchangeable. `Tagged` lets you brand a type so a `UserId` and an `OrderId` — both `string` underneath — are no longer assignable to each other.
+- **No safe merging.** Intersecting two types with conflicting properties using `&` produces `never` for the conflicting keys. `Merge` cleanly lets the second type's keys override the first.
+- **Missing JSON, async, and string utilities.** type-fest covers `JsonValue`, `Promisable`, `CamelCase`, `Split`, and dozens more.
+
+type-fest was proposed for inclusion in TypeScript itself; the team declined, [preferring that libraries implement stricter variants](https://github.com/microsoft/TypeScript/issues/30825#issuecomment-523668235). type-fest is that library.
+
+<Note>
+  type-fest is a type-only package — it ships no runtime JavaScript. Every import uses `import type`, so it adds zero bytes to your bundle.
+</Note>
+
+## Categories overview
+
+type-fest types are organised into six broad categories. Each category has its own reference page with full signatures and examples.
+
+<CardGroup cols={2}>
+  <Card title="Basic types" icon="cube" href="/reference/basic">
+    Primitive matchers, typed arrays, class constructors, character types, and other foundational building blocks.
+  </Card>
+  <Card title="Object types" icon="table" href="/reference/object-utilities">
+    Deep partials, strict omit, merge, pick/omit by value type, readonly, writable, and key introspection utilities.
+  </Card>
+  <Card title="String and array types" icon="brackets-curly" href="/reference/string-types">
+    Case conversion, split, trim, replace, fixed-length arrays, tuple utilities, and iterable element extraction.
+  </Card>
+  <Card title="Numeric and logic types" icon="calculator" href="/reference/numeric-types">
+    Integer ranges, arithmetic, comparison operators, boolean logic combinators, and type guards.
+  </Card>
+  <Card title="Special types" icon="tag" href="/reference/tagged-types">
+    Nominal typing with Tagged/Opaque, JSON value types, async helpers, and package.json/tsconfig.json schemas.
+  </Card>
+</CardGroup>
+
+## Requirements
+
+<Info>
+  type-fest v5 requires **TypeScript ≥ 5.9**, strict mode enabled in your `tsconfig.json`, and your project must use **ESM** (set `"type": "module"` in `package.json` or use `.mts` files).
+</Info>
+
+The minimum requirements to use type-fest:
+
+- **TypeScript ≥ 5.9** — Several types rely on type-level features introduced in recent TypeScript releases.
+- **`strict: true`** — Many types are unsound without strict null checks and strict function types. The library is only tested under strict mode.
+- **ESM** — type-fest is published as a pure ESM package. CommonJS projects must use dynamic `import()` or migrate to ESM.
+
+A minimal `tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext"
+  }
+}
+```
+
+## Alternative type names
+
+If you know a type by a different name from another library or codebase, you can still find it in type-fest. Common aliases and their type-fest equivalents:
+
+| Common alias | type-fest equivalent |
+|---|---|
+| `Prettify`, `Expand` | [`Simplify`](/reference/miscellaneous) |
+| `Mutable` | [`Writable`](/reference/object-utilities) |
+| `PartialBy` | [`SetOptional`](/reference/object-utilities) |
+| `RequireOnlyOne`, `OneOf` | [`RequireExactlyOne`](/reference/object-utilities) |
+| `AtMostOne` | [`RequireOneOrNone`](/reference/object-utilities) |
+| `Branded`, `Opaque` | [`Tagged`](/reference/tagged-types) |
+| `Maybe`, `Option` | [`Optional`](/reference/tagged-types) |
+| `MaybePromise` | [`Promisable`](/reference/async) |
+| `PickByTypes` | [`ConditionalPick`](/reference/object-utilities) |
+| `HomomorphicOmit` | [`Except`](/reference/object-utilities) |
+| `AllKeys` | [`KeysOfUnion`](/reference/object-keys) |
+
+<Note>
+  This list is maintained in the [type-fest readme](https://github.com/sindresorhus/type-fest#alternative-type-names). If you know another alias, contributions are welcome.
+</Note>

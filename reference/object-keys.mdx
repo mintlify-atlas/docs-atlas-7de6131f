@@ -1,0 +1,299 @@
+---
+title: "Object key introspection types reference"
+description: "Reference for type-fest's key introspection types: extract optional, required, readonly, and writable key sets, and inspect union object key structures."
+---
+
+Key introspection types let you derive sets of keys from an object type based on their modifiers—whether they are optional, required, readonly, or writable. These types complement the transformer types and are commonly used as constraints in generic functions, as building blocks for update operation types, and for routing logic in mapped types.
+
+## Optional and required keys
+
+### `OptionalKeysOf<Type>`
+
+Extract a union of all optional key names from `Type`.
+
+```typescript
+import type { OptionalKeysOf } from 'type-fest';
+
+type User = {
+  name: string;
+  surname: string;
+  luckyNumber?: number;
+};
+
+type Optional = OptionalKeysOf<User>;
+//=> 'luckyNumber'
+```
+
+A common use case is building update operation types that treat optional fields differently:
+
+```typescript
+import type { OptionalKeysOf, Except } from 'type-fest';
+
+const REMOVE_FIELD = Symbol('remove field symbol');
+
+type UpdateOperation<Entity extends object> =
+  Except<Partial<Entity>, OptionalKeysOf<Entity>> & {
+    [Key in OptionalKeysOf<Entity>]?: Entity[Key] | typeof REMOVE_FIELD;
+  };
+
+const update: UpdateOperation<User> = {
+  name: 'Bob',
+  luckyNumber: REMOVE_FIELD, // Can explicitly remove optional fields
+};
+```
+
+### `RequiredKeysOf<Type>`
+
+Extract a union of all required key names from `Type`. Complement of `OptionalKeysOf`.
+
+```typescript
+import type { RequiredKeysOf } from 'type-fest';
+
+type User = {
+  name: string;
+  surname: string;
+  luckyNumber?: number;
+};
+
+type Required_ = RequiredKeysOf<User>;
+//=> 'name' | 'surname'
+```
+
+Useful for constraining generic function parameters to required fields only:
+
+```typescript
+import type { RequiredKeysOf } from 'type-fest';
+
+declare function createValidation<
+  Entity extends object,
+  Key extends RequiredKeysOf<Entity> = RequiredKeysOf<Entity>,
+>(field: Key, validator: (value: Entity[Key]) => boolean): (entity: Entity) => boolean;
+
+const validator = createValidation<User>('name', value => value.length < 25);
+
+// @ts-expect-error
+const bad = createValidation<User>('luckyNumber', value => value > 0);
+// Error: 'luckyNumber' is not assignable to 'name' | 'surname'
+```
+
+---
+
+## Readonly and writable keys
+
+### `ReadonlyKeysOf<Type>`
+
+Extract a union of all `readonly` key names from `Type`.
+
+```typescript
+import type { ReadonlyKeysOf } from 'type-fest';
+
+type User = {
+  name: string;
+  surname: string;
+  readonly id: number;
+};
+
+type Readonly_ = ReadonlyKeysOf<User>;
+//=> 'id'
+```
+
+Build a response type that only exposes immutable fields:
+
+```typescript
+import type { ReadonlyKeysOf } from 'type-fest';
+
+type UpdateResponse<Entity extends object> = Pick<Entity, ReadonlyKeysOf<Entity>>;
+
+const response: UpdateResponse<User> = {id: 123};
+```
+
+### `WritableKeysOf<Type>`
+
+Extract a union of all writable (non-readonly) key names from `Type`. Complement of `ReadonlyKeysOf`.
+
+```typescript
+import type { WritableKeysOf } from 'type-fest';
+
+type User = {
+  name: string;
+  surname: string;
+  readonly id: number;
+};
+
+type Writable_ = WritableKeysOf<User>;
+//=> 'name' | 'surname'
+```
+
+Build an update request type restricted to mutable fields:
+
+```typescript
+import type { WritableKeysOf } from 'type-fest';
+
+type UpdateRequest<Entity extends object> = Pick<Entity, WritableKeysOf<Entity>>;
+
+const update: UpdateRequest<User> = {name: 'Alice', surname: 'Acme'};
+```
+
+---
+
+## Union key types
+
+### `KeysOfUnion<ObjectType>`
+
+Create a union of **all** keys from every member of a union type. This differs from native `keyof`, which only returns keys present in **all** members.
+
+```typescript
+import type { KeysOfUnion } from 'type-fest';
+
+type A = {common: string; a: number};
+type B = {common: string; b: string};
+type C = {common: string; c: boolean};
+
+type Union = A | B | C;
+
+type NativeKeys = keyof Union;
+//=> 'common' — only the shared key
+
+type AllKeys = KeysOfUnion<Union>;
+//=> 'common' | 'a' | 'b' | 'c' — all keys from any member
+```
+
+### `SharedUnionFields<Union>`
+
+Create a type containing only the fields that are shared by **all** members of a union. Shared fields have their value types combined into a union.
+
+```typescript
+import type { SharedUnionFields } from 'type-fest';
+
+type Cat = {name: string; type: 'cat'; catType: string};
+type Dog = {name: string; type: 'dog'; dogType: string};
+
+type CommonPetFields = SharedUnionFields<Cat | Dog>;
+//=> {name: string; type: 'cat' | 'dog'}
+```
+
+Use this when you need a safe object that works with any union member without needing to narrow first:
+
+```typescript
+import type { SharedUnionFields } from 'type-fest';
+
+function displayPetInfo(petInfo: SharedUnionFields<Cat | Dog>) {
+  // petInfo is {name: string; type: 'cat' | 'dog'}
+  console.log('name:', petInfo.name);
+  console.log('type:', petInfo.type);
+}
+```
+
+### `AllUnionFields<Union>`
+
+Create a type containing all fields from every union member. Fields exclusive to some members become optional.
+
+```typescript
+import type { AllUnionFields } from 'type-fest';
+
+type Cat = {name: string; type: 'cat'; catType: string};
+type Dog = {name: string; type: 'dog'; dogType: string};
+
+type AllPetFields = AllUnionFields<Cat | Dog>;
+// {
+//   name: string;
+//   type: 'cat' | 'dog';
+//   catType?: string;
+//   dogType?: string;
+// }
+```
+
+Unlike raw union access, `AllUnionFields` lets you safely read any field without a type guard:
+
+```typescript
+import type { AllUnionFields } from 'type-fest';
+
+function displayPetInfo(petInfo: AllUnionFields<Cat | Dog>) {
+  console.log('animal type:', petInfo.catType ?? petInfo.dogType); // No error
+}
+```
+
+<Tip>
+Use `SharedUnionFields` when you only care about common data and want the simplest type. Use `AllUnionFields` when you need access to all fields from any member and are comfortable handling optionals.
+</Tip>
+
+---
+
+## Index signature keys
+
+### `OmitIndexSignature<ObjectType>`
+
+Remove all index signatures from a type, keeping only explicitly declared property keys.
+
+```typescript
+import type { OmitIndexSignature } from 'type-fest';
+
+type Example = {
+  [x: string]: any;
+  [x: number]: any;
+  foo: 'bar';
+  qux?: 'baz';
+};
+
+type ExplicitKeysOnly = OmitIndexSignature<Example>;
+//=> {foo: 'bar'; qux?: 'baz'}
+```
+
+### `PickIndexSignature<ObjectType>`
+
+Keep only index signatures, removing all explicitly declared property keys.
+
+```typescript
+import type { PickIndexSignature } from 'type-fest';
+
+type Example = {
+  [x: string]: unknown;
+  [x: number]: unknown;
+  foo: 'bar';
+};
+
+type IndexSignaturesOnly = PickIndexSignature<Example>;
+// {
+//   [x: string]: unknown;
+//   [x: number]: unknown;
+// }
+```
+
+<Note>
+`OmitIndexSignature` and `PickIndexSignature` are used internally by `Merge`, `MergeDeep`, and related types to handle index signatures separately from literal property keys during merging.
+</Note>
+
+---
+
+## Conditional key extraction
+
+### `ConditionalKeys<Base, Condition>`
+
+Extract keys whose value type extends `Condition`. Returns a union of key strings (or `never`).
+
+```typescript
+import type { ConditionalKeys } from 'type-fest';
+
+type Example = {
+  a: string;
+  b: string | number;
+  c?: string;
+  d: {};
+};
+
+type StringKeys = ConditionalKeys<Example, string>;
+//=> 'a'
+
+// Include undefined in Condition to match optional keys
+type OptionalStringKeys = ConditionalKeys<{a?: string}, string | undefined>;
+//=> 'a'
+```
+
+Also works on tuple indices:
+
+```typescript
+import type { ConditionalKeys } from 'type-fest';
+
+type StringIndices = ConditionalKeys<[string, number, string], string>;
+//=> '0' | '2'
+```
